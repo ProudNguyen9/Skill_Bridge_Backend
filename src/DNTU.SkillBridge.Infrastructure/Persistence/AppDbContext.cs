@@ -1,5 +1,6 @@
 using DNTU.SkillBridge.Domain.Academics;
 using DNTU.SkillBridge.Domain.Administration;
+using DNTU.SkillBridge.Domain.AiAssistant;
 using DNTU.SkillBridge.Domain.Analytics;
 using DNTU.SkillBridge.Domain.Catalog;
 using DNTU.SkillBridge.Domain.Chat;
@@ -123,6 +124,14 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<UserBlock> UserBlocks => Set<UserBlock>();
     public DbSet<NewsCategory> NewsCategories => Set<NewsCategory>();
     public DbSet<NewsPinSettings> NewsPinSettings => Set<NewsPinSettings>();
+    public DbSet<AiSystemConfig> AiSystemConfigs => Set<AiSystemConfig>();
+    public DbSet<AiApiKey> AiApiKeys => Set<AiApiKey>();
+    public DbSet<AiModelProfile> AiModelProfiles => Set<AiModelProfile>();
+    public DbSet<UserAiPreference> UserAiPreferences => Set<UserAiPreference>();
+    public DbSet<AiChatSession> AiChatSessions => Set<AiChatSession>();
+    public DbSet<AiChatMessage> AiChatMessages => Set<AiChatMessage>();
+    public DbSet<AiPendingAction> AiPendingActions => Set<AiPendingAction>();
+    public DbSet<AiUsageAndActionLog> AiUsageAndActionLogs => Set<AiUsageAndActionLog>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

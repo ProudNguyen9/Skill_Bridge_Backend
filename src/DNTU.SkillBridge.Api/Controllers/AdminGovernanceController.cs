@@ -139,6 +139,7 @@ public sealed class AdminGovernanceController(
     public async Task<ActionResult<ApiResponse<AdminPolicyResponse>>> GetPolicy(string category, CancellationToken cancellationToken)
     {
         if (!IsAdmin()) return Forbid();
+        if (IsReservedAiCategory(category)) return NotFound();
         var policy = await governanceService.GetPolicyAsync(category, cancellationToken);
         return policy is null ? NotFound() : Ok(new ApiResponse<AdminPolicyResponse>(policy));
     }
@@ -147,6 +148,7 @@ public sealed class AdminGovernanceController(
     public async Task<ActionResult<ApiResponse<AdminPolicyResponse>>> UpdatePolicy(string category, [FromBody] JsonSettingsRequest request, CancellationToken cancellationToken)
     {
         if (!IsAdmin()) return Forbid();
+        if (IsReservedAiCategory(category)) return BadRequest();
         var policy = await governanceService.UpdatePolicyAsync(currentUser.UserId!.Value, category, request.SettingsJson, cancellationToken);
         return Ok(new ApiResponse<AdminPolicyResponse>(policy));
     }
@@ -219,6 +221,9 @@ public sealed class AdminGovernanceController(
     }
 
     private bool IsAdmin() => currentUser.Roles.Contains(RoleNames.Admin) || currentUser.Roles.Contains(RoleNames.SuperAdmin);
+
+    private static bool IsReservedAiCategory(string category) =>
+        category.Trim().StartsWith("ai", StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed record JsonSettingsRequest(string SettingsJson);

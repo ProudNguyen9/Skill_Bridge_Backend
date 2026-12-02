@@ -245,6 +245,35 @@ builder.Services.AddScoped<DNTU.SkillBridge.Application.Chat.IChatModerationServ
 builder.Services.AddScoped<DNTU.SkillBridge.Application.Social.ISocialService, DNTU.SkillBridge.Application.Social.Services.SocialService>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.Chat.IChatRealtimeNotifier, DNTU.SkillBridge.Api.Realtime.ChatRealtimeNotifier>();
 builder.Services.AddSingleton<DNTU.SkillBridge.Application.Chat.IChatPresenceTracker, DNTU.SkillBridge.Api.Realtime.ChatPresenceTracker>();
+builder.Services.AddHttpClient(DNTU.SkillBridge.Infrastructure.AiAssistant.MultiProviderLlmGateway.HttpClientName);
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Services.AiDomainGuardrailService>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Services.IAdminAiAssistantService, DNTU.SkillBridge.Application.AiAssistant.Services.AdminAiAssistantService>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Services.IAiOrchestratorService, DNTU.SkillBridge.Application.AiAssistant.Services.AiOrchestratorService>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.SearchOpenProjectsPublicTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.GetPublicProjectDetailsTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.ListCatalogTaxonomyTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.NavigateAndSpotlightUiTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.PrefillUiFormTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.SummarizeNotificationsTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.ManageNotificationsAndRemindersTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.GetStudentDashboardInsightsTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.AnalyzeSkillMatchAndTeammatesTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.MockInterviewAndApplicationCoachTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.CheckSubmissionRubricReadinessTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.DraftSkillPassportStoryTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.ToggleSaveProjectTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.ManageKanbanTaskTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.RespondTeamInvitationTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.GetCompanyInsightsTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.ArchitectProjectDraftTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.MeetingMinutesToKanbanTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.ScheduleProjectMeetingTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.GetLecturerInsightsAndGradingTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.DecideProjectApprovalTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.DecideCompanyApplicationTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.GetAdminPlatformInsightsTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.AdminVerifyPartnerOrLecturerTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.AdminBroadcastAnnouncementTool>();
 builder.Services.AddHostedService<OutboxProcessor>();
 builder.Services.AddHostedService<DNTU.SkillBridge.Infrastructure.Files.FileCleanupService>();
 builder.Services.AddSignalR();
@@ -329,6 +358,10 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("chat-send", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    // AI Guest Mode: tối đa 15 lượt/phút mỗi IP để chống lạm dụng ở trang công khai.
+    options.AddPolicy("ai-guest", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 15, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 
 builder.Services.AddCors(options =>
@@ -397,9 +430,13 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    if (builder.Configuration.GetValue<bool>("Database:ApplyMigrations"))
+    if (builder.Configuration.GetValue<bool>("Database:ApplyMigrations") || app.Environment.IsDevelopment())
     {
-        await dbContext.Database.MigrateAsync();
+        var pending = await dbContext.Database.GetPendingMigrationsAsync();
+        if (pending.Any())
+        {
+            await dbContext.Database.MigrateAsync();
+        }
     }
     await IdentitySeed.SeedAsync(dbContext, CancellationToken.None);
     if (app.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Authentication:SeedTestAccounts"))
@@ -410,6 +447,7 @@ using (var scope = app.Services.CreateScope())
             CancellationToken.None);
     }
     await CatalogSeed.SeedAsync(dbContext, CancellationToken.None);
+    await AiAssistantSeed.SeedAsync(dbContext, CancellationToken.None);
 }
 
 app.UseExceptionHandler();
