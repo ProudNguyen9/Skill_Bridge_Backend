@@ -17,7 +17,11 @@ public interface INotificationWriter
     /// </summary>
     Task MarkChatNotificationsReadAsync(Guid userId, string conversationId, CancellationToken cancellationToken = default) => Task.CompletedTask;
 }
-public interface IOutboxEnqueuer { void Enqueue(string type, string payloadJson); }
+public interface IOutboxEnqueuer
+{
+    void Enqueue(string type, string payloadJson);
+    void Enqueue(string type, string payloadJson, DateTimeOffset? availableAt) => Enqueue(type, payloadJson);
+}
 
 /// <summary>Best-effort email for meeting reminders (skipped silently when Email:Enabled is false).</summary>
 public interface IMeetingReminderEmailSender

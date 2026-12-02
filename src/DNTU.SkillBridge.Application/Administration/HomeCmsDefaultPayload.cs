@@ -23,6 +23,7 @@ public static class HomeCmsDefaultPayload
         "navLinks": [
           { "label": "Trang chủ", "href": "/" },
           { "label": "Bài toán doanh nghiệp", "href": "/projects" },
+          { "label": "Sản phẩm sinh viên", "href": "/products" },
           { "label": "Tin tức", "href": "/news" },
           { "label": "Về SkillBridge", "href": "/about" }
         ],
@@ -163,6 +164,7 @@ public static class HomeCmsDefaultPayload
         "columns": [
           { "title": "Khám phá", "links": [
             { "label": "Bài toán doanh nghiệp", "href": "/projects" },
+            { "label": "Sản phẩm sinh viên", "href": "/products" },
             { "label": "Tin tức & Sự kiện", "href": "/news" },
             { "label": "Về SkillBridge", "href": "/about" },
             { "label": "Hồ sơ năng lực", "href": "/student/portfolio" }

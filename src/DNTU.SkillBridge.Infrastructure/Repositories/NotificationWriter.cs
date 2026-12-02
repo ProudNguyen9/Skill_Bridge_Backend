@@ -63,4 +63,5 @@ public sealed class NotificationWriter(AppDbContext dbContext) : INotificationWr
     }
 
     public void Enqueue(string type, string payloadJson) => dbContext.OutboxMessages.Add(new OutboxMessage(type, payloadJson));
+    public void Enqueue(string type, string payloadJson, DateTimeOffset? availableAt) => dbContext.OutboxMessages.Add(new OutboxMessage(type, payloadJson, availableAt));
 }

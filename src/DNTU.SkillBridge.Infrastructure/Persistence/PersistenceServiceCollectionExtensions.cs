@@ -1,5 +1,6 @@
 using DNTU.SkillBridge.Application.Abstractions;
 using DNTU.SkillBridge.Application.Administration;
+using DNTU.SkillBridge.Application.AiAssistant.Abstractions;
 using DNTU.SkillBridge.Application.Academics;
 using DNTU.SkillBridge.Application.Analytics;
 using DNTU.SkillBridge.Application.Applications;
@@ -92,6 +93,10 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<DNTU.SkillBridge.Application.Chat.Repositories.IChatRepository, DNTU.SkillBridge.Infrastructure.Repositories.ChatRepository>();
         services.AddScoped<DNTU.SkillBridge.Application.Social.Repositories.ISocialRepository, DNTU.SkillBridge.Infrastructure.Repositories.SocialRepository>();
         services.AddScoped<DNTU.SkillBridge.Application.Social.ISocialActivityWriter, DNTU.SkillBridge.Infrastructure.Repositories.SocialActivityWriter>();
+        services.AddScoped<IAiAssistantRepository, AiAssistantRepository>();
+        services.AddSingleton<IAiSecretEncryptionService, DNTU.SkillBridge.Infrastructure.AiAssistant.AiSecretProtector>();
+        services.AddScoped<ILlmGateway, DNTU.SkillBridge.Infrastructure.AiAssistant.MultiProviderLlmGateway>();
+        services.AddScoped<IAiAttachmentReader, DNTU.SkillBridge.Infrastructure.AiAssistant.AiAttachmentReader>();
 
         return services;
     }

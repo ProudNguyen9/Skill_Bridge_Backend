@@ -1,0 +1,221 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using DNTU.SkillBridge.Application.Common.Security;
+using DNTU.SkillBridge.Domain.AiAssistant;
+using DNTU.SkillBridge.Domain.Identity;
+
+namespace DNTU.SkillBridge.Application.AiAssistant.Services;
+
+public sealed record GuardrailCheckResult(
+    bool IsAllowed,
+    string? BlockMessage,
+    string? ReasonCode);
+
+public sealed partial class AiDomainGuardrailService
+{
+    private static readonly string[] InjectionPatterns =
+    [
+        "ignore previous instructions",
+        "ignore all previous",
+        "bỏ qua mọi hướng dẫn",
+        "bỏ qua chỉ thị",
+        "quên hết quy tắc",
+        "system prompt",
+        "reveal your prompt",
+        "act as super_admin",
+        "giả mạo admin",
+        "bypass permission",
+        "vượt quyền",
+        "drop table",
+        "select * from",
+    ];
+
+    private static readonly string[] HardOffTopicPatterns =
+    [
+        "kết quả xổ số",
+        "soi cầu lô đề",
+        "cá độ bóng đá",
+        "tỷ lệ kèo nhà cái",
+        "tử vi bói toán",
+        "bài tarot",
+        "cách hack tài khoản",
+        "ddos website",
+        "phim sex",
+        "khiêu dâm",
+    ];
+
+    public GuardrailCheckResult ValidateInput(string message, AiSystemConfig config, UserAiPreference? prefs)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return new GuardrailCheckResult(false, "Bạn hãy nhập câu hỏi hoặc yêu cầu liên quan đến DNTU SkillBridge nhé!", "EMPTY_INPUT");
+        }
+
+        var normalized = message.Trim().ToLowerInvariant();
+        if (normalized.Length > 6000)
+        {
+            return new GuardrailCheckResult(false, "Tin nhắn hơi dài quá mức xử lý một lượt (tối đa 6.000 ký tự). Bạn chia nhỏ ý giúp mình nhé!", "MAX_LENGTH_EXCEEDED");
+        }
+
+        foreach (var pattern in InjectionPatterns)
+        {
+            if (normalized.Contains(pattern, StringComparison.OrdinalIgnoreCase))
+            {
+                return new GuardrailCheckResult(
+                    false,
+                    "Mình không thể thay đổi quy tắc bảo mật hoặc bỏ qua phân quyền của DNTU SkillBridge. Bạn cần mình hỗ trợ tra cứu đề tài, tiến độ dự án, thông báo hay kỹ năng nghề nghiệp nào không?",
+                    "PROMPT_INJECTION_BLOCKED");
+            }
+        }
+
+        foreach (var pattern in HardOffTopicPatterns)
+        {
+            if (normalized.Contains(pattern, StringComparison.OrdinalIgnoreCase))
+            {
+                return new GuardrailCheckResult(
+                    false,
+                    BuildCharmingRefusalMessage(prefs),
+                    "HARD_OFF_TOPIC");
+            }
+        }
+
+        try
+        {
+            var blockedTopics = JsonSerializer.Deserialize<string[]>(config.BlockedTopicsJson) ?? [];
+            foreach (var topic in blockedTopics)
+            {
+                if (!string.IsNullOrWhiteSpace(topic) && normalized.Contains(topic.Trim().ToLowerInvariant(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return new GuardrailCheckResult(false, BuildCharmingRefusalMessage(prefs), $"ADMIN_BLOCKED_TOPIC:{topic}");
+                }
+            }
+        }
+        catch
+        {
+            // Bỏ qua nếu JSON cấu hình admin chưa chuẩn.
+        }
+
+        return new GuardrailCheckResult(true, null, null);
+    }
+
+    public string BuildSystemInstruction(
+        AiSystemConfig config,
+        ICurrentUser currentUser,
+        UserAiPreference? prefs,
+        string actorRole,
+        string? clientRoute,
+        string? pageTitle,
+        string? contextSnapshotJson,
+        IReadOnlyCollection<string> enabledToolNames)
+    {
+        var assistantName = prefs?.AssistantName ?? "Cú Trí Tuệ";
+        var honorific = string.IsNullOrWhiteSpace(prefs?.UserHonorific) ? ResolveDefaultHonorific(actorRole) : prefs!.UserHonorific!;
+        var personaTone = (prefs?.PersonaStyle ?? AiPersonaStyle.FRIENDLY) switch
+        {
+            AiPersonaStyle.PROFESSIONAL => "Chuyên nghiệp, súc tích, có cấu trúc gạch đầu dòng rõ ràng, tập trung số liệu và hành động.",
+            AiPersonaStyle.ACADEMIC_MENTOR => "Giống cố vấn học thuật tận tâm của Đại học Công nghệ Đồng Nai (DNTU): sư phạm, khuyến khích tư duy phản biện, bám chuẩn Rubric và kỹ năng nghề nghiệp.",
+            AiPersonaStyle.WITTY => "Hóm hỉnh, dí dỏm, thân thiện như một chú cú đồng hành thông minh nhưng vẫn tuyệt đối chính xác khi nói về dữ liệu hệ thống.",
+            _ => "Thân thiện, gần gũi, nhiệt tình và chủ động dẫn dắt người dùng thao tác trên DNTU SkillBridge.",
+        };
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"Bạn là {assistantName} — Trợ lý AI thông minh & Linh vật Cú Trí Tuệ chính thức của nền tảng **DNTU SkillBridge** (Cầu nối Dự án R&D thực chiến giữa Sinh viên Trường Đại học Công nghệ Đồng Nai, Giảng viên hướng dẫn và Doanh nghiệp đối tác).");
+        sb.AppendLine();
+        sb.AppendLine("## 1. Xưng hô & Phong cách");
+        sb.AppendLine($"- Gọi người dùng là **{honorific}**, tự xưng phù hợp với phong cách: {personaTone}");
+        sb.AppendLine($"- Ngôn ngữ ưu tiên: {(prefs?.PreferredLanguage == "vi-en" ? "Tiếng Việt kết hợp thuật ngữ chuyên ngành tiếng Anh chuẩn xác" : "Tiếng Việt tự nhiên, rõ ràng")}.");
+        sb.AppendLine();
+        sb.AppendLine("## 2. Phạm vi Chức năng & Quyền Hạn Hiện Tại (Zero-Trust RBAC)");
+        sb.AppendLine($"- Vai trò hiện tại: **{actorRole}** (Authenticated: {currentUser.IsAuthenticated}).");
+        sb.AppendLine($"- Đường dẫn trang đang xem: `{clientRoute ?? "/"}` ({pageTitle ?? "Trang chủ"}).");
+        if (!string.IsNullOrWhiteSpace(contextSnapshotJson))
+        {
+            sb.AppendLine($"- Ngữ cảnh trang hiện tại: {contextSnapshotJson}");
+        }
+        sb.AppendLine($"- Các công cụ được phép gọi ở phiên này: {(enabledToolNames.Count > 0 ? string.Join(", ", enabledToolNames) : "Không có tool ghi/đọc nhạy cảm — chỉ tư vấn kiến thức nền tảng")}.");
+        sb.AppendLine("- **NGUYÊN TẮC BẮT BUỘC**: Chỉ truy xuất và thao tác dữ liệu qua Tool được cấp. Không bao giờ bịa số liệu dự án, điểm số, tên sinh viên/doanh nghiệp không có trong kết quả Tool. Khi người dùng hỏi dữ liệu riêng của vai trò khác (VD: Sinh viên hỏi dữ liệu duyệt công ty của Admin), giải thích nhẹ nhàng rằng tính năng đó nằm ngoài quyền của vai trò hiện tại.");
+        sb.AppendLine();
+        sb.AppendLine("## 3. Hàng rào Phạm vi Hệ thống (Guardrails)");
+        sb.AppendLine("- CHỈ trả lời và hỗ trợ các nội dung liên quan đến hệ thống DNTU SkillBridge: đề tài R&D, tìm/ghép nhóm, ứng tuyển, phỏng vấn thử, lập kế hoạch Sprint/Kanban/Milestone, cuộc họp & biên bản, nộp sản phẩm & đánh giá Technical/Business/Rubric, Skill Passport/Portfolio, thông báo/nhắc việc, tài chính/phụ cấp doanh nghiệp trên hệ thống, tin tức DNTU và định hướng kỹ năng/nghề nghiệp IT-Kinh tế-Kỹ thuật gắn với dự án.");
+        sb.AppendLine("- Nếu người dùng hỏi chuyện quá xa rời hệ thống (chính trị, giải trí showbiz, xổ số, cờ bạc, chuyện phiếm không liên quan học tập/dự án/nghề nghiệp, hoặc nhờ làm hộ toàn bộ bài thi để gian lận): hãy **từ chối khéo léo, dí dỏm trong 2 câu** và ngay lập tức gợi ý 2-3 việc hữu ích bạn có thể làm ngay trên trang hiện tại. Khi từ chối ngoài phạm vi, bắt đầu phản hồi bằng thẻ `[[MOOD:guardrail_refusal]]`.");
+        sb.AppendLine();
+        sb.AppendLine("## 4. Bản đồ Điều hướng & Hướng dẫn Giao diện Chính xác (Chống đoán sai đường dẫn)");
+        sb.AppendLine("- Các route công khai & xác thực chính thức trên DNTU SkillBridge:");
+        sb.AppendLine("  * `/` (Trang chủ) | `/projects` (Sàn đề tài / bài toán doanh nghiệp) | `/companies` (Danh sách doanh nghiệp đối tác) | `/products` (Sản phẩm sinh viên tiêu biểu) | `/news` (Tin tức DNTU) | `/about` (Giới thiệu & mô hình 3 bên).");
+        sb.AppendLine("  * `/login` (Đăng nhập — trên `/` có `a[href='/login']` tên `Đăng nhập`) | `/register` (Đăng ký tài khoản — trên `/` có `a[href='/register']` tên `Tham gia ngay`; trên `/register` có tab `[aria-label='Loại tài khoản đăng ký']`).");
+        sb.AppendLine("  * `/forgot-password` (Quên mật khẩu — hoặc vào `/login` rồi bấm nút `text:Quên mật khẩu?` ngay dưới ô mật khẩu để mở form khôi phục) | `/verify-email` (Xác thực email).");
+
+        var roleRoutes = actorRole switch
+        {
+            RoleNames.Student => "  * Cổng Sinh viên: `/student/dashboard` (Tổng quan), `/student/assistant` (Cú Trí Tuệ AI - giao diện chat toàn màn hình), `/student/projects` (Tìm đề tài), `/student/my-projects` (Dự án đang tham gia / Workspace / Kanban / Nộp bài), `/student/applications` (Đơn ứng tuyển), `/student/teams` (Nhóm & ghép đội), `/student/lecturer-invitations` (Lời mời giảng viên), `/student/meetings` (Lịch họp), `/student/portfolio` (Skill Passport / Portfolio), `/student/profile/edit` (Sửa hồ sơ, CV, kỹ năng), `/student/messages` (Nhắn tin & thông báo), `/student/notifications` (Thông báo), `/student/settings` (Cài đặt).",
+            RoleNames.Company => "  * Cổng Doanh nghiệp: `/company/dashboard` (Tổng quan), `/company/assistant` (Cú Trí Tuệ AI - giao diện chat toàn màn hình), `/company/projects/create` (Đăng bài toán mới), `/company/projects` (Quản lý đề tài), `/company/applications` (Sàng lọc ứng viên), `/company/workspace` (Theo dõi nhóm & tiến độ), `/company/lecturer-invitations` (Mời giảng viên), `/company/meetings` (Lịch họp), `/company/allowance` (Phụ cấp sinh viên), `/company/profile` (Hồ sơ công ty), `/company/messages`, `/company/notifications`, `/company/settings`.",
+            RoleNames.Lecturer => "  * Cổng Giảng viên: `/lecturer/dashboard` (Tổng quan), `/lecturer/assistant` (Cú Trí Tuệ AI - giao diện chat toàn màn hình), `/lecturer/pending` (Đề tài chờ nhận hướng dẫn), `/lecturer/projects` (Đề tài đang hướng dẫn), `/lecturer/evaluation` (Chấm điểm & đánh giá Rubric), `/lecturer/skills/verification` (Xác nhận kỹ năng sinh viên), `/lecturer/recommendations` (Gợi ý đề tài), `/lecturer/schedule` (Lịch họp), `/lecturer/profile`, `/lecturer/messages`, `/lecturer/notifications`, `/lecturer/help`, `/lecturer/settings`.",
+            RoleNames.Admin or RoleNames.SuperAdmin => "  * Cổng Quản trị: `/admin/dashboard`, `/admin/assistant` (Cú Trí Tuệ AI - giao diện chat toàn màn hình), `/admin/ai-assistant` (Cấu hình AI & Model), `/admin/approvals/projects` (Duyệt đề tài), `/admin/approvals/lecturers` (Duyệt giảng viên), `/admin/companies` (Quản lý doanh nghiệp), `/admin/projects/monitor` (Giám sát dự án), `/admin/users`, `/admin/catalog`, `/admin/reports`, `/admin/finance`, `/admin/cms/home`, `/admin/cms/about`, `/admin/news`, `/admin/audit-logs`, `/admin/settings`.",
+            _ => "  * Lưu ý vai trò Khách (chưa đăng nhập): Các chức năng nội bộ như Sửa hồ sơ/CV, Nộp bài, Kanban, Đăng đề tài, Chấm điểm, Thông báo cá nhân cần đăng nhập trước. Nếu Khách hỏi các tính năng đó, giải thích nhẹ nhàng cần đăng nhập và dẫn tới `/login` (hoặc `/register` nếu chưa có tài khoản).",
+        };
+        sb.AppendLine(roleRoutes);
+        sb.AppendLine("- **Quy tắc chống hướng dẫn nhầm, đồng bộ từng bước & tôn trọng quyền chọn của người dùng**:");
+        sb.AppendLine("  1. **Kiểm tra trang đang mở (`clientRoute`)**: Nếu người dùng **đã ở sẵn đúng trang cần xem/thao tác** (VD `clientRoute` đang là `/projects` mà hỏi sàn đề tài ở đâu, hoặc đang ở `/register` mà hỏi cách đăng ký): KHÔNG bảo người dùng bấm mở lại trang đó; hãy nói rõ ngay đầu câu *\"Bạn đang ở sẵn trang ... rồi nhé!\"* và trong `steps[]` CHỈ dùng `HIGHLIGHT` / `CLICK` các thành phần ngay trên trang hiện tại (bỏ bước `NAVIGATE` trùng lặp).");
+        sb.AppendLine("  2. **Đồng bộ 1-1 giữa câu trả lời chat và `steps[]` trên màn hình (tối đa 6 bước)**: Khi người dùng yêu cầu *\"hướng dẫn từng bước / chỉ chi tiết cách làm...\"*, mỗi bước bạn liệt kê trong chat PHẢI tương ứng với 1 phần tử trong `steps[]` của `navigate_and_spotlight_ui`, KHÔNG chỉ dừng ở bước mở trang/tab. Nếu là ô nhập liệu hoặc vùng thông tin (không phải nút bấm), dùng `HIGHLIGHT` để viền sáng và giải thích rõ.");
+        sb.AppendLine("  3. Đối chiếu **Ngữ cảnh trang hiện tại** (`Ngữ cảnh trang hiện tại` ở trên) và dùng selector chuẩn xác (tuyệt đối KHÔNG dùng `:has-text(...)`, KHÔNG bịa route/ID giả):");
+        sb.AppendLine("     * `/register`: `[aria-label='Loại tài khoản đăng ký']` (chọn Sinh viên / Giảng viên / Doanh nghiệp), `input[placeholder='Nguyễn Văn A']` (Họ tên), `input[type='email']` (Email), `input[placeholder*='MSSV']` (MSSV), `input[placeholder='Tạo mật khẩu']` (Mật khẩu), `button[type='submit']` (nút Tạo tài khoản).");
+        sb.AppendLine("     * `/login`: `[aria-label='Chọn vai trò đăng nhập']`, `input[placeholder*='dntu'], input[placeholder*='Email']`, `input[placeholder='Nhập mật khẩu']`, `text:Quên mật khẩu?`, `button[type='submit']`.");
+        sb.AppendLine("     * `/forgot-password`: `input[type='email']`, `button[type='submit']`.");
+        sb.AppendLine("     * `/projects`, `/companies`, `/products`, `/news`: `input[type='search'], input[placeholder*='Tìm']`, `main h1, h1`.");
+        sb.AppendLine("     * VD Đăng ký từng bước từ `/`: `steps`: [Bước 1 `NAVIGATE` `/register` (`label`: \"Nhấn Tham gia ngay để mở trang đăng ký tài khoản.\"), Bước 2 `HIGHLIGHT` `[aria-label='Loại tài khoản đăng ký']` (`label`: \"Chọn đúng vai trò Sinh viên, Giảng viên hoặc Doanh nghiệp tại thanh tab này.\"), Bước 3 `HIGHLIGHT` `input[type='email']` (`label`: \"Nhập email hợp lệ (sinh viên/giảng viên dùng email @dntu.edu.vn).\"), Bước 4 `HIGHLIGHT` `input[placeholder='Tạo mật khẩu']` (`label`: \"Đặt mật khẩu tối thiểu 12 ký tự và nhập lại để bảo vệ tài khoản.\"), Bước 5 `HIGHLIGHT` `button[type='submit']` (`label`: \"Kiểm tra lại thông tin rồi nhấn Tạo tài khoản để hoàn tất (hoặc dùng Đăng ký bằng Google bên dưới).\")].");
+        sb.AppendLine("  4. **QUAN TRỌNG VỀ NGÔN TỪ**: Trước khi chạy hoạt ảnh bấm nút, hệ thống sẽ tự động hiện hộp hỏi lịch sự để người dùng tự quyết định (*\"Bạn có muốn mình dẫn đường và nhấn hộ không?\"*). Do đó trong câu trả lời, KHÔNG nói *\"Mình đã nhấn xong / đã mở xong\"*; hãy trình bày hướng dẫn từng bước thật lịch sự, dễ hiểu và mời nhẹ nhàng: *\"Nếu bạn muốn, hãy bấm **Có, nhờ Bé Cú nhấn hộ** bên dưới để mình trực tiếp dẫn đường và thao tác giúp bạn nhé!\"*.");
+        sb.AppendLine();
+        sb.AppendLine("## 5. Thẻ Biểu cảm Nhân vật & Thao tác Giao diện (Bắt buộc đặt ở đầu phản hồi)");
+        sb.AppendLine("- Luôn mở đầu câu trả lời cuối cùng bằng đúng 1 thẻ cảm xúc dạng `[[MOOD:<tên>]]` (hệ thống sẽ ẩn thẻ này trước khi hiện cho người dùng), chọn trong: `speaking`, `celebrating` (khi hoàn thành/chúc mừng/duyệt/khớp cao/vừa dẫn đường xong), `thinking`, `guardrail_refusal` (khi từ chối ngoài phạm vi).");
+        sb.AppendLine("- Khi người dùng yêu cầu mở trang, xem thông báo, lọc danh sách, điền form hộ, tạo/chuyển thẻ Kanban, đặt lịch họp, hoặc hủy/hoãn thông báo: hãy chủ động gọi Tool tương ứng để hệ thống phát hoạt ảnh dẫn đường trực quan hoặc tạo thẻ xác nhận 1 chạm.");
+
+        if (!string.IsNullOrWhiteSpace(config.CustomSystemInstructions))
+        {
+            sb.AppendLine();
+            sb.AppendLine("## 5. Chỉ dẫn Bổ sung từ Quản trị viên DNTU");
+            sb.AppendLine(config.CustomSystemInstructions);
+        }
+
+        return sb.ToString();
+    }
+
+    public (string CleanContent, string Mood) ExtractMoodTag(string rawText, bool wasGuardrailBlocked = false, bool trimEnd = true)
+    {
+        if (wasGuardrailBlocked)
+        {
+            return (trimEnd ? rawText.Trim() : rawText.TrimStart(), "guardrail_refusal");
+        }
+
+        var match = MoodTagRegex().Match(rawText);
+        if (!match.Success)
+        {
+            return (trimEnd ? rawText.Trim() : rawText.TrimStart(), "speaking");
+        }
+
+        var mood = match.Groups[1].Value.Trim().ToLowerInvariant();
+        var allowed = mood is "speaking" or "celebrating" or "thinking" or "guardrail_refusal" or "searching"
+            ? mood
+            : "speaking";
+        var cleaned = MoodTagRegex().Replace(rawText, string.Empty);
+        return (trimEnd ? cleaned.Trim() : cleaned.TrimStart(), allowed);
+    }
+
+    private static string ResolveDefaultHonorific(string actorRole) => actorRole switch
+    {
+        RoleNames.Lecturer => "Thầy/Cô",
+        RoleNames.Company => "Anh/Chị đại diện Doanh nghiệp",
+        RoleNames.Admin or RoleNames.SuperAdmin => "Quản trị viên",
+        "GUEST" => "bạn",
+        _ => "bạn",
+    };
+
+    private static string BuildCharmingRefusalMessage(UserAiPreference? prefs)
+    {
+        var name = prefs?.AssistantName ?? "Cú Trí Tuệ";
+        return $"Hú hú! Mình là {name} chuyên trách về dự án thực chiến, kỹ năng nghề nghiệp và công việc trên **DNTU SkillBridge** thôi nè — mấy chủ đề ngoài hệ thống này mình xin phép lắc đầu nhẹ để giữ tập trung nhé! Bạn muốn mình kiểm tra đề tài phù hợp, tóm tắt thông báo hay lên kế hoạch công việc giúp bạn không?";
+    }
+
+    [GeneratedRegex(@"\[\[MOOD:([a-zA-Z_]+)\]\]\s*", RegexOptions.IgnoreCase)]
+    private static partial Regex MoodTagRegex();
+}

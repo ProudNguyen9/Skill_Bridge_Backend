@@ -46,6 +46,10 @@ public sealed class OutboxProcessor(IServiceScopeFactory scopeFactory, ILogger<O
                 {
                     await DispatchMeetingReminderAsync(message, dbContext, notificationWriter, meetingEmailSender, logger, cancellationToken);
                 }
+                else if (message.Type is "ai.reminder.schedule" or "ai.notification.snooze")
+                {
+                    DispatchAiReminder(message, notificationWriter);
+                }
                 message.MarkProcessed();
             }
             catch (Exception exception) { message.Retry("Dispatch failed."); logger.LogWarning(exception, "Outbox message {MessageId} dispatch failed.", message.Id); }
@@ -182,4 +186,27 @@ public sealed class OutboxProcessor(IServiceScopeFactory scopeFactory, ILogger<O
             logger.LogWarning(exception, "Meeting reminder email for meeting {MeetingId} failed.", meeting.Id);
         }
     }
+
+    private static void DispatchAiReminder(Domain.Notifications.OutboxMessage message, INotificationWriter notificationWriter)
+    {
+        var job = JsonSerializer.Deserialize<AiReminderJob>(message.PayloadJson)
+            ?? throw new InvalidOperationException("Invalid AI reminder outbox payload.");
+        if (job.UserId == Guid.Empty || string.IsNullOrWhiteSpace(job.Title)) return;
+
+        var payload = JsonSerializer.Serialize(new
+        {
+            url = job.Url,
+            note = job.Note,
+            sourceNotificationId = job.SourceNotificationId,
+            kind = message.Type == "ai.notification.snooze" ? "ai_snooze" : "ai_reminder",
+        });
+
+        notificationWriter.Add(new NotificationMessage(
+            job.UserId,
+            "AI_REMINDER",
+            job.Title.Length > 300 ? job.Title[..300] : job.Title,
+            payload));
+    }
+
+    private sealed record AiReminderJob(Guid UserId, string Title, string? Note, string? Url, Guid? SourceNotificationId);
 }

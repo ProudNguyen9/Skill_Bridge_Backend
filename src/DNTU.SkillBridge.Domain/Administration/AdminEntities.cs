@@ -21,6 +21,10 @@ public static class AuditActions
     public const string CatalogEntryUpdated = "CATALOG_ENTRY_UPDATED";
     public const string CatalogEntryRemoved = "CATALOG_ENTRY_REMOVED";
     public const string NotificationBroadcast = "NOTIFICATION_BROADCAST";
+    public const string AiConfigUpdated = "AI_CONFIG_UPDATED";
+    public const string AiApiKeyUpdated = "AI_API_KEY_UPDATED";
+    public const string AiModelUpdated = "AI_MODEL_UPDATED";
+    public const string AiActionExecuted = "AI_ACTION_EXECUTED";
 }
 
 public sealed class AuditLog : BaseEntity
