@@ -351,6 +351,86 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                     b.ToTable("audit_logs", (string)null);
                 });
 
+            modelBuilder.Entity("DNTU.SkillBridge.Domain.AiAssistant.AiAgentRun", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ClientRoute")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("CompletionTokens")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("ErrorMessage")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("ModelProfileId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("PageTitle")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("PendingCallsJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("PromptTokens")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<Guid>("SessionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.Property<int>("StepCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ToolTraceJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("TurnsJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SessionId", "CreatedAt");
+
+                    b.HasIndex("UserId", "Status");
+
+                    b.ToTable("ai_agent_runs", (string)null);
+                });
+
             modelBuilder.Entity("DNTU.SkillBridge.Domain.AiAssistant.AiApiKey", b =>
                 {
                     b.Property<Guid>("Id")
@@ -479,6 +559,9 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("ToolCallsJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ToolTraceJson")
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("UiActionsJson")
@@ -622,6 +705,9 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("AgentRunId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("ArgumentsJson")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -647,6 +733,12 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
 
                     b.Property<Guid>("SessionId")
                         .HasColumnType("uniqueidentifier");
@@ -679,6 +771,8 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AgentRunId");
+
                     b.HasIndex("UserId", "Status", "ExpiresAt");
 
                     b.ToTable("ai_pending_actions", (string)null);
@@ -689,6 +783,11 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("AgentRunTokenBudget")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(120000);
 
                     b.Property<bool>("AllowGuestAccess")
                         .HasColumnType("bit");
@@ -712,6 +811,11 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("DefaultFastModelProfileId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<bool>("EnableAgentUiControl")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("EnableUiActionExecution")
                         .HasColumnType("bit");
 
@@ -720,6 +824,11 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
 
                     b.Property<bool>("IsEnabled")
                         .HasColumnType("bit");
+
+                    b.Property<int>("MaxAgentSteps")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(15);
 
                     b.Property<int>("MaxOutputTokens")
                         .HasColumnType("int");
@@ -819,6 +928,8 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("CreatedAt", "ActorRole");
 
+                    b.HasIndex("GuestSessionId", "CreatedAt");
+
                     b.HasIndex("UserId", "CreatedAt");
 
                     b.ToTable("ai_usage_logs", (string)null);
@@ -847,6 +958,10 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("CustomInstructions")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
 
                     b.Property<string>("DockSide")
                         .IsRequired()
@@ -879,6 +994,13 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("ResponseLength")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("BALANCED");
 
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("datetimeoffset");
@@ -1394,6 +1516,10 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ClientMessageId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
                     b.Property<string>("Content")
                         .IsRequired()
                         .HasMaxLength(4000)
@@ -1428,7 +1554,7 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("ReplyToMessageId")
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<Guid>("SenderUserId")
+                    b.Property<Guid?>("SenderUserId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<DateTimeOffset?>("UpdatedAt")
@@ -1441,6 +1567,10 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                     b.HasIndex("SenderUserId");
 
                     b.HasIndex("ConversationId", "CreatedAt", "Id");
+
+                    b.HasIndex("ConversationId", "SenderUserId", "ClientMessageId")
+                        .IsUnique()
+                        .HasFilter("[ClientMessageId] IS NOT NULL AND [SenderUserId] IS NOT NULL");
 
                     b.ToTable("chat_messages", (string)null);
                 });
@@ -1498,6 +1628,9 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                         .HasMaxLength(80)
                         .HasColumnType("nvarchar(80)");
 
+                    b.Property<bool>("IsStrangerRequest")
+                        .HasColumnType("bit");
+
                     b.Property<DateTimeOffset?>("LastMessageAt")
                         .HasColumnType("datetimeoffset");
 
@@ -1507,6 +1640,9 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                     b.Property<string>("LastMessagePreview")
                         .HasMaxLength(240)
                         .HasColumnType("nvarchar(240)");
+
+                    b.Property<Guid?>("PinnedMessageId")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid?>("ProjectId")
                         .HasColumnType("uniqueidentifier");
@@ -1534,6 +1670,8 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                     b.HasIndex("LastMessageAt");
 
                     b.HasIndex("LastMessageId");
+
+                    b.HasIndex("PinnedMessageId");
 
                     b.HasIndex("ProjectId")
                         .IsUnique()
@@ -5171,8 +5309,7 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                     b.HasOne("DNTU.SkillBridge.Domain.Identity.User", "SenderUser")
                         .WithMany()
                         .HasForeignKey("SenderUserId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Conversation");
 
@@ -5210,6 +5347,11 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("LastMessageId")
                         .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("DNTU.SkillBridge.Domain.Chat.ChatMessage", null)
+                        .WithMany()
+                        .HasForeignKey("PinnedMessageId")
+                        .OnDelete(DeleteBehavior.NoAction);
 
                     b.HasOne("DNTU.SkillBridge.Domain.Projects.Project", "Project")
                         .WithMany()

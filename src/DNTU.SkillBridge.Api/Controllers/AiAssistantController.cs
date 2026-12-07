@@ -20,7 +20,8 @@ public sealed class AiAssistantController(
     IAiOrchestratorService orchestrator,
     ICurrentUser currentUser,
     IFileStorage fileStorage,
-    IWebHostEnvironment environment) : ControllerBase
+    IWebHostEnvironment environment,
+    ISignedMediaUrlService signedMediaUrlService) : ControllerBase
 {
     private static readonly JsonSerializerOptions SseJsonOptions = new()
     {
@@ -48,12 +49,20 @@ public sealed class AiAssistantController(
     [HttpPut("preferences")]
     [Authorize]
     [ProducesResponseType(typeof(ApiResponse<UserAiPreferenceResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<ApiResponse<UserAiPreferenceResponse>>> UpdatePreferences(
         [FromBody] UpdateUserAiPreferenceRequest request,
         CancellationToken cancellationToken)
     {
-        var prefs = await orchestrator.UpdatePreferencesAsync(currentUser.UserId!.Value, request, cancellationToken);
-        return Ok(new ApiResponse<UserAiPreferenceResponse>(prefs));
+        try
+        {
+            var prefs = await orchestrator.UpdatePreferencesAsync(currentUser.UserId!.Value, request, cancellationToken);
+            return Ok(new ApiResponse<UserAiPreferenceResponse>(prefs));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Problem(title: "AI_PREFERENCES_INVALID", detail: ex.Message, statusCode: StatusCodes.Status400BadRequest);
+        }
     }
 
     [HttpGet("sessions")]
@@ -106,11 +115,17 @@ public sealed class AiAssistantController(
     [HttpPost("import-guest-session")]
     [Authorize]
     [ProducesResponseType(typeof(ApiResponse<int>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<ApiResponse<int>>> ImportGuestSession(
         [FromBody] ImportGuestSessionRequest request,
         CancellationToken cancellationToken)
     {
-        var count = await orchestrator.ImportGuestSessionsAsync(currentUser.UserId!.Value, request.GuestSessionId, cancellationToken);
+        if (!IsValidImportableGuestSessionId(request?.GuestSessionId))
+        {
+            return BadRequest(new { message = "Mã phiên khách không hợp lệ." });
+        }
+
+        var count = await orchestrator.ImportGuestSessionsAsync(currentUser.UserId!.Value, request!.GuestSessionId.Trim(), cancellationToken);
         return Ok(new ApiResponse<int>(count));
     }
 
@@ -133,6 +148,50 @@ public sealed class AiAssistantController(
     [EnableRateLimiting("ai-guest")]
     public Task StreamGuestChat([FromBody] AiChatStreamRequest request, CancellationToken cancellationToken) =>
         WriteSseStreamAsync(request, ResolveGuestSessionId(), cancellationToken);
+
+    [HttpGet("runs/{runId:guid}")]
+    [Authorize]
+    [ProducesResponseType(typeof(ApiResponse<AiAgentRunStatusResponse>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ApiResponse<AiAgentRunStatusResponse>>> GetRunStatus(Guid runId, CancellationToken cancellationToken)
+    {
+        var runStatus = await orchestrator.GetRunStatusAsync(currentUser, runId, cancellationToken);
+        return runStatus is null ? NotFound() : Ok(new ApiResponse<AiAgentRunStatusResponse>(runStatus));
+    }
+
+    [HttpPost("runs/{runId:guid}/continue")]
+    [Authorize]
+    [EnableRateLimiting("ai-agent-step")]
+    public async Task<IActionResult> ContinueRun(
+        Guid runId,
+        [FromBody] AiRunContinueRequest request,
+        CancellationToken cancellationToken)
+    {
+        var outcome = await orchestrator.PrepareContinueRunAsync(currentUser, runId, request, cancellationToken);
+        switch (outcome.Status)
+        {
+            case AiAgentRunPrepareStatus.NotFound:
+                return NotFound(new ProblemDetails { Status = StatusCodes.Status404NotFound, Title = "AI_RUN_NOT_FOUND", Detail = outcome.ErrorMessage });
+            case AiAgentRunPrepareStatus.Forbidden:
+                return Forbid();
+            case AiAgentRunPrepareStatus.Conflict:
+                return Conflict(new ProblemDetails { Status = StatusCodes.Status409Conflict, Title = "AI_RUN_CONFLICT", Detail = outcome.ErrorMessage });
+            case AiAgentRunPrepareStatus.Gone:
+                return StatusCode(StatusCodes.Status410Gone, new ProblemDetails { Status = StatusCodes.Status410Gone, Title = "AI_RUN_EXPIRED", Detail = outcome.ErrorMessage });
+            case AiAgentRunPrepareStatus.BadRequest:
+                return BadRequest(new ProblemDetails { Status = StatusCodes.Status400BadRequest, Title = "AI_RUN_BAD_REQUEST", Detail = outcome.ErrorMessage });
+        }
+
+        await WritePreparedRunSseAsync(runId, cancellationToken);
+        return new EmptyResult();
+    }
+
+    [HttpPost("runs/{runId:guid}/cancel")]
+    [Authorize]
+    public async Task<IActionResult> CancelRun(Guid runId, CancellationToken cancellationToken)
+    {
+        var ok = await orchestrator.CancelRunAsync(currentUser, runId, cancellationToken);
+        return ok ? NoContent() : NotFound();
+    }
 
     [HttpPost("inline-assist")]
     [Authorize]
@@ -182,44 +241,61 @@ public sealed class AiAssistantController(
     {
         if (file is null || file.Length == 0)
         {
-            return BadRequest(new { message = "Vui lòng chọn một hình ảnh hợp lệ để tải lên." });
+            return BadRequest(new { message = "Vui lòng chọn một tệp ảnh hoặc PDF hợp lệ để tải lên." });
         }
 
-        if (file.Length > 6 * 1024 * 1024)
+        if (file.Length > 8 * 1024 * 1024)
         {
-            return BadRequest(new { message = "Hình ảnh vượt quá giới hạn tối đa 6 MB." });
+            return BadRequest(new { message = "Tệp đính kèm vượt quá giới hạn tối đa 8 MB." });
         }
 
         await using var rawStream = file.OpenReadStream();
-        using var ms = new MemoryStream((int)Math.Min(file.Length, 6 * 1024 * 1024));
+        using var ms = new MemoryStream((int)Math.Min(file.Length, 8 * 1024 * 1024));
         await rawStream.CopyToAsync(ms, cancellationToken);
         var bytes = ms.ToArray();
 
-        if (!TryDetectImageFormat(bytes, out var ext, out var contentType))
+        if (!TryDetectAttachmentFormat(bytes, out var ext, out var contentType))
         {
-            return BadRequest(new { message = "Chỉ hỗ trợ định dạng ảnh hợp lệ PNG, JPG, WEBP hoặc GIF." });
+            return BadRequest(new { message = "Chỉ hỗ trợ định dạng ảnh PNG, JPG, WEBP, GIF hoặc tài liệu PDF hợp lệ." });
         }
 
-        var safeName = Regex.Replace(Path.GetFileName(file.FileName ?? $"image{ext}"), @"[^a-zA-Z0-9_\-\.]", "_");
+        var safeName = Regex.Replace(Path.GetFileName(file.FileName ?? $"attachment{ext}"), @"[^a-zA-Z0-9_\-\.]", "_");
         if (safeName.Length > 100) safeName = safeName[^100..];
         var storageKey = $"ai-attachments/{DateTime.UtcNow:yyyyMM}/{Guid.NewGuid():N}{ext}";
 
         ms.Position = 0;
         await fileStorage.DirectUploadAsync(storageKey, ms, contentType, cancellationToken);
 
-        var url = $"/api/v1/ai-assistant/attachments/view?key={Uri.EscapeDataString(storageKey)}";
+        var url = signedMediaUrlService.CreateSignedViewUrl(
+            "/api/v1/ai-assistant/attachments/view",
+            SignedMediaUrlHelper.PurposeAiView,
+            storageKey,
+            TimeSpan.FromHours(24));
         return Ok(new ApiResponse<AiChatAttachmentDto>(new AiChatAttachmentDto(url, storageKey, safeName, contentType, bytes.Length)));
     }
 
     [HttpGet("attachments/view")]
     [AllowAnonymous]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> ViewAttachment([FromQuery] string? key, CancellationToken cancellationToken)
+    public async Task<IActionResult> ViewAttachment(
+        [FromQuery] string? key,
+        [FromQuery] string? sig = null,
+        [FromQuery] long? exp = null,
+        CancellationToken cancellationToken = default)
     {
         if (!TryNormalizeAttachmentKey(key, out var cleanKey))
         {
             return BadRequest(new { message = "Mã tệp đính kèm không hợp lệ." });
+        }
+
+        var isAdmin = HttpContext.User.Identity?.IsAuthenticated == true &&
+                      (HttpContext.User.IsInRole("ADMIN") || HttpContext.User.IsInRole("SUPER_ADMIN"));
+        if (!isAdmin && !signedMediaUrlService.Verify(SignedMediaUrlHelper.PurposeAiView, cleanKey, sig, exp))
+        {
+            return HttpContext.User.Identity?.IsAuthenticated == true ? Forbid() : Unauthorized();
         }
 
         var candidates = new[]
@@ -239,9 +315,10 @@ public sealed class AiAssistantController(
                     ".jpg" or ".jpeg" => "image/jpeg",
                     ".webp" => "image/webp",
                     ".gif" => "image/gif",
+                    ".pdf" => "application/pdf",
                     _ => "application/octet-stream",
                 };
-                Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+                Response.Headers.CacheControl = "private, max-age=3600";
                 return PhysicalFile(Path.GetFullPath(path), contentType, enableRangeProcessing: true);
             }
         }
@@ -289,11 +366,54 @@ public sealed class AiAssistantController(
         }
     }
 
+    private async Task WritePreparedRunSseAsync(Guid runId, CancellationToken cancellationToken)
+    {
+        Response.StatusCode = StatusCodes.Status200OK;
+        Response.ContentType = "text/event-stream; charset=utf-8";
+        Response.Headers.CacheControl = "no-cache, no-store";
+        Response.Headers.Connection = "keep-alive";
+        Response.Headers["X-Accel-Buffering"] = "no";
+
+        await foreach (var ev in orchestrator.StreamPreparedRunAsync(runId, currentUser, cancellationToken))
+        {
+            var json = JsonSerializer.Serialize(ev.Data, SseJsonOptions);
+            await Response.WriteAsync($"event: {ev.EventType}\ndata: {json}\n\n", cancellationToken);
+            await Response.Body.FlushAsync(cancellationToken);
+        }
+    }
+
     private string? ResolveGuestSessionId()
     {
         if (currentUser.IsAuthenticated) return null;
-        var header = Request.Headers["X-Ai-Guest-Session"].FirstOrDefault();
-        return string.IsNullOrWhiteSpace(header) ? HttpContext.Connection.RemoteIpAddress?.ToString() ?? "guest-default" : header.Trim();
+        var header = Request.Headers["X-Ai-Guest-Session"].FirstOrDefault()?.Trim();
+        if (!string.IsNullOrWhiteSpace(header)
+            && !header.StartsWith("anonip_", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(header, "guest-default", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(header, "guest-ssr", StringComparison.OrdinalIgnoreCase)
+            && !System.Net.IPAddress.TryParse(header, out _))
+        {
+            return header.Length > 120 ? header[..120] : header;
+        }
+
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var anon = $"anonip_{ip}";
+        return anon.Length > 120 ? anon[..120] : anon;
+    }
+
+    private static bool IsValidImportableGuestSessionId(string? guestSessionId)
+    {
+        if (string.IsNullOrWhiteSpace(guestSessionId)) return false;
+        var trimmed = guestSessionId.Trim();
+        if (trimmed.Length < 16 || trimmed.Length > 120) return false;
+        if (trimmed.StartsWith("anonip_", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "guest-default", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "guest-ssr", StringComparison.OrdinalIgnoreCase)
+            || System.Net.IPAddress.TryParse(trimmed, out _))
+        {
+            return false;
+        }
+
+        return Regex.IsMatch(trimmed, @"^guest_[a-zA-Z0-9_\-]{12,110}$");
     }
 
     private static bool TryNormalizeAttachmentKey(string? rawKey, out string normalizedKey)
@@ -312,8 +432,15 @@ public sealed class AiAssistantController(
         return true;
     }
 
-    private static bool TryDetectImageFormat(ReadOnlySpan<byte> bytes, out string extension, out string contentType)
+    private static bool TryDetectAttachmentFormat(ReadOnlySpan<byte> bytes, out string extension, out string contentType)
     {
+        if (bytes.Length >= 5 &&
+            bytes[0] == 0x25 && bytes[1] == 0x50 && bytes[2] == 0x44 && bytes[3] == 0x46 && bytes[4] == 0x2D)
+        {
+            extension = ".pdf";
+            contentType = "application/pdf";
+            return true;
+        }
         if (bytes.Length >= 8 &&
             bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 &&
             bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A)

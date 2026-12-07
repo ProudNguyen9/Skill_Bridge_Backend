@@ -56,23 +56,23 @@ public sealed class ChatModerationService(
 
         // Áp dụng hình thức xử lý với người gửi tin nhắn bị báo cáo.
         var message = await chatRepository.GetMessageAsync(report.MessageId, cancellationToken);
-        if (message is not null && message.SenderUserId != Guid.Empty)
+        if (message is not null && message.SenderUserId is { } senderUserId && senderUserId != Guid.Empty)
         {
-            var senderName = (await chatRepository.GetUserDisplayAsync(message.SenderUserId, cancellationToken))?.DisplayName ?? "Người dùng";
+            var senderName = (await chatRepository.GetUserDisplayAsync(senderUserId, cancellationToken))?.DisplayName ?? "Người dùng";
             switch (decision.Value)
             {
                 case ChatReportDecision.WARNED:
                     notificationWriter?.Add(new NotificationMessage(
-                        message.SenderUserId,
+                        senderUserId,
                         "CHAT_WARNED",
                         "Cảnh cáo: tin nhắn của bạn vi phạm quy tắc cộng đồng",
                         JsonSerializer.Serialize(new { reportId, reason = request.Note })));
                     break;
                 case ChatReportDecision.BANNED:
                     var until = request.BanDays is > 0 ? (DateTimeOffset?)DateTimeOffset.UtcNow.AddDays(request.BanDays.Value) : null;
-                    await chatRepository.BanChatAsync(message.SenderUserId, request.Note ?? "Vi phạm quy tắc nhắn tin", until, cancellationToken);
+                    await chatRepository.BanChatAsync(senderUserId, request.Note ?? "Vi phạm quy tắc nhắn tin", until, cancellationToken);
                     notificationWriter?.Add(new NotificationMessage(
-                        message.SenderUserId,
+                        senderUserId,
                         "CHAT_BANNED",
                         until.HasValue ? $"Quyền nhắn tin của {senderName} bị khóa {request.BanDays.Value} ngày" : "Quyền nhắn tin của bạn đã bị khóa",
                         JsonSerializer.Serialize(new { reportId, until })));

@@ -43,7 +43,9 @@ public sealed record ChatMessageResponse(
     DateTimeOffset? EditedAt,
     bool IsDeleted,
     IReadOnlyCollection<ChatMessageReactionSummary> Reactions,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    string? AttachmentViewUrl = null,
+    string? ClientMessageId = null);
 
 public sealed record ChatConversationResponse(
     Guid Id,
@@ -60,7 +62,8 @@ public sealed record ChatConversationResponse(
     string? RequestStatus,
     int ParticipantsCount,
     DateTimeOffset CreatedAt,
-    DateTimeOffset? LastMessageAt);
+    DateTimeOffset? LastMessageAt,
+    Guid? PinnedMessageId = null);
 
 public sealed record ParticipantReadState(Guid UserId, Guid? LastReadMessageId, DateTimeOffset? LastReadAt);
 
@@ -96,7 +99,7 @@ public sealed record ContextCardPayload(string CardType, Guid EntityId, string T
 
 public sealed record OpenDirectConversationRequest(Guid TargetUserId, ContextCardPayload? ContextCard);
 
-public sealed record SendMessageRequest(string MessageType, string? Content, string? MetadataJson, Guid? ReplyToMessageId);
+public sealed record SendMessageRequest(string MessageType, string? Content, string? MetadataJson, Guid? ReplyToMessageId, string? ClientMessageId = null);
 
 public sealed record EditMessageRequest(string Content);
 

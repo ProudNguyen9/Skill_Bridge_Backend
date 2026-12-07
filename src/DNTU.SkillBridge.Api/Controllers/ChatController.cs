@@ -1,12 +1,13 @@
 using Asp.Versioning;
 using DNTU.SkillBridge.Application.Chat;
 using DNTU.SkillBridge.Application.Chat.Services;
-using DNTU.SkillBridge.Application.Common.Security;
-using Microsoft.AspNetCore.RateLimiting;
 using DNTU.SkillBridge.Application.Common;
+using DNTU.SkillBridge.Application.Common.Security;
+using DNTU.SkillBridge.Application.Files;
 using DNTU.SkillBridge.Domain.Chat;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace DNTU.SkillBridge.Api.Controllers;
 
@@ -16,7 +17,11 @@ namespace DNTU.SkillBridge.Api.Controllers;
 [Route("api/v1/chat")]
 [Authorize]
 [Produces("application/json")]
-public sealed class ChatController(IChatService chatService, ICurrentUser currentUser) : ControllerBase
+public sealed class ChatController(
+    IChatService chatService,
+    ICurrentUser currentUser,
+    IFileStorage fileStorage,
+    ISignedMediaUrlService signedMediaUrlService) : ControllerBase
 {
     /// <summary>Danh sách hội thoại của người dùng hiện tại (lọc tab, tìm kiếm, phân trang).</summary>
     [HttpGet("conversations")]
@@ -133,6 +138,54 @@ public sealed class ChatController(IChatService chatService, ICurrentUser curren
     {
         var page = await chatService.GetMessagesAsync(UserId, conversationId, before, limit, cancellationToken);
         return page is null ? Forbid() : Ok(new ApiResponse<ChatMessagesPageResponse>(page));
+    }
+
+    /// <summary>Tìm kiếm nội dung tin nhắn trong một hội thoại.</summary>
+    [HttpGet("conversations/{conversationId:guid}/messages/search")]
+    [ProducesResponseType(typeof(ApiResponse<IReadOnlyList<ChatMessageResponse>>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<ChatMessageResponse>>>> SearchMessages(
+        Guid conversationId,
+        [FromQuery] string? q,
+        [FromQuery] int limit = 30,
+        CancellationToken cancellationToken = default)
+    {
+        var list = await chatService.SearchMessagesAsync(UserId, conversationId, q ?? string.Empty, limit, cancellationToken);
+        return Ok(new ApiResponse<IReadOnlyList<ChatMessageResponse>>(list));
+    }
+
+    /// <summary>Ghim một tin nhắn trong hội thoại.</summary>
+    [HttpPost("conversations/{conversationId:guid}/messages/{messageId:guid}/pin")]
+    [ProducesResponseType(typeof(ApiResponse<ChatConversationResponse>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ApiResponse<ChatConversationResponse>>> PinMessage(
+        Guid conversationId,
+        Guid messageId,
+        CancellationToken cancellationToken)
+    {
+        var (outcome, conversation, error) = await chatService.PinMessageAsync(UserId, conversationId, messageId, cancellationToken);
+        return outcome switch
+        {
+            ChatOutcome.Success => Ok(new ApiResponse<ChatConversationResponse>(conversation!)),
+            ChatOutcome.ConversationNotFound or ChatOutcome.MessageNotFound => NotFound(),
+            ChatOutcome.Forbidden => Problem(title: "CHAT_FORBIDDEN", detail: error, statusCode: StatusCodes.Status403Forbidden),
+            _ => Problem(title: "CHAT_INVALID", detail: error, statusCode: StatusCodes.Status400BadRequest),
+        };
+    }
+
+    /// <summary>Bỏ ghim tin nhắn trong hội thoại.</summary>
+    [HttpDelete("conversations/{conversationId:guid}/pin-message")]
+    [ProducesResponseType(typeof(ApiResponse<ChatConversationResponse>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ApiResponse<ChatConversationResponse>>> UnpinMessage(
+        Guid conversationId,
+        CancellationToken cancellationToken)
+    {
+        var (outcome, conversation, error) = await chatService.PinMessageAsync(UserId, conversationId, null, cancellationToken);
+        return outcome switch
+        {
+            ChatOutcome.Success => Ok(new ApiResponse<ChatConversationResponse>(conversation!)),
+            ChatOutcome.ConversationNotFound => NotFound(),
+            ChatOutcome.Forbidden => Problem(title: "CHAT_FORBIDDEN", detail: error, statusCode: StatusCodes.Status403Forbidden),
+            _ => Problem(title: "CHAT_INVALID", detail: error, statusCode: StatusCodes.Status400BadRequest),
+        };
     }
 
     /// <summary>Gửi tin nhắn (Text/Image/File/ContextCard). Rate limit 30 tin/phút.</summary>
@@ -305,8 +358,66 @@ public sealed class ChatController(IChatService chatService, ICurrentUser curren
         return outcome switch
         {
             ChatOutcome.Success => Ok(new ApiResponse<ChatAttachmentUploadUrlResponse>(upload!)),
+            ChatOutcome.ChatBanned => Problem(title: "CHAT_BANNED", detail: error, statusCode: StatusCodes.Status403Forbidden),
             _ => Problem(title: "CHAT_ATTACHMENT_INVALID", detail: error, statusCode: StatusCodes.Status400BadRequest),
         };
+    }
+
+    /// <summary>Tải lên tệp đính kèm chat qua URL đã ký (dùng khi lưu trữ local).</summary>
+    [HttpPut("attachments/upload")]
+    [RequestSizeLimit(ChatService.MaxAttachmentBytes)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> UploadSignedAttachment(
+        [FromQuery] string? key,
+        [FromQuery] string? sig,
+        [FromQuery] long? exp,
+        CancellationToken cancellationToken)
+    {
+        var cleanKey = SignedMediaUrlHelper.NormalizeStorageKey(key);
+        if (string.IsNullOrWhiteSpace(cleanKey)
+            || !cleanKey.StartsWith("chat/", StringComparison.OrdinalIgnoreCase)
+            || cleanKey.Contains("..", StringComparison.Ordinal)
+            || !signedMediaUrlService.Verify(SignedMediaUrlHelper.PurposeChatUpload, cleanKey, sig, exp, UserId))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "URL tải lên không hợp lệ hoặc đã hết hạn." });
+        }
+
+        if (Request.ContentLength is > ChatService.MaxAttachmentBytes)
+        {
+            return BadRequest(new { message = $"Tệp đính kèm tối đa {ChatService.MaxAttachmentBytes / (1024 * 1024)}MB." });
+        }
+
+        using var ms = new MemoryStream();
+        var buffer = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = await Request.Body.ReadAsync(buffer, cancellationToken)) > 0)
+        {
+            total += read;
+            if (total > ChatService.MaxAttachmentBytes)
+            {
+                return BadRequest(new { message = $"Tệp đính kèm tối đa {ChatService.MaxAttachmentBytes / (1024 * 1024)}MB." });
+            }
+
+            await ms.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+        }
+
+        if (total == 0)
+        {
+            return BadRequest(new { message = "Tệp tải lên trống." });
+        }
+
+        ms.Position = 0;
+        var contentType = string.IsNullOrWhiteSpace(Request.ContentType) ? "application/octet-stream" : Request.ContentType;
+        await fileStorage.DirectUploadAsync(cleanKey, ms, contentType, cancellationToken);
+        var viewUrl = signedMediaUrlService.CreateSignedViewUrl(
+            "/api/v1/files/view",
+            SignedMediaUrlHelper.PurposeChatView,
+            cleanKey,
+            TimeSpan.FromHours(24));
+        return Ok(new ApiResponse<object>(new { storageKey = cleanKey, viewUrl }));
     }
 
     /// <summary>Báo cáo tin nhắn vi phạm gửi về hàng đợi kiểm duyệt Admin.</summary>

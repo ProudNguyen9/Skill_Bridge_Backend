@@ -24,12 +24,14 @@ public sealed class ChatHub(IChatRepository chatRepository, IChatPresenceTracker
         var cameOnline = presenceTracker.Connect(userId.Value, Context.ConnectionId);
         await Groups.AddToGroupAsync(Context.ConnectionId, UserGroup(userId.Value), Context.ConnectionAborted);
 
-        if (cameOnline)
+        var peerIds = await chatRepository.ListPeerUserIdsForPresenceAsync(userId.Value, Context.ConnectionAborted);
+        if (cameOnline && peerIds.Count > 0)
         {
-            await Clients.All.SendAsync("PresenceChanged", new { userId = userId.Value, isOnline = true }, Context.ConnectionAborted);
+            await Clients.Groups(peerIds.Select(UserGroup).ToList())
+                .SendAsync("PresenceChanged", new { userId = userId.Value, isOnline = true }, Context.ConnectionAborted);
         }
 
-        await Clients.Caller.SendAsync("PresenceSnapshot", new { onlineUserIds = presenceTracker.GetAllOnlineUserIds() }, Context.ConnectionAborted);
+        await Clients.Caller.SendAsync("PresenceSnapshot", new { onlineUserIds = presenceTracker.GetOnlineUserIds(peerIds) }, Context.ConnectionAborted);
         await base.OnConnectedAsync();
     }
 
@@ -42,7 +44,12 @@ public sealed class ChatHub(IChatRepository chatRepository, IChatPresenceTracker
             await Groups.RemoveFromGroupAsync(Context.ConnectionId, UserGroup(userId.Value));
             if (wentOffline)
             {
-                await Clients.All.SendAsync("PresenceChanged", new { userId = userId.Value, isOnline = false });
+                var peerIds = await chatRepository.ListPeerUserIdsForPresenceAsync(userId.Value, CancellationToken.None);
+                if (peerIds.Count > 0)
+                {
+                    await Clients.Groups(peerIds.Select(UserGroup).ToList())
+                        .SendAsync("PresenceChanged", new { userId = userId.Value, isOnline = false });
+                }
             }
         }
 
@@ -75,7 +82,19 @@ public sealed class ChatHub(IChatRepository chatRepository, IChatPresenceTracker
             throw new HubException("Conversation access is denied.");
         }
 
+        var userState = await chatRepository.GetUserChatStateAsync(userId, Context.ConnectionAborted);
+        if (userState.HasValue && userState.Value.ChatBanReason is not null
+            && (userState.Value.ChatBannedUntil is null || userState.Value.ChatBannedUntil.Value > DateTimeOffset.UtcNow))
+        {
+            return;
+        }
+
         var otherUserIds = await ListOtherParticipantIdsAsync(conversationId, userId);
+        if (otherUserIds.Count == 1 && await chatRepository.IsBlockedBetweenAsync(userId, otherUserIds[0], Context.ConnectionAborted))
+        {
+            return;
+        }
+
         await Clients.Groups(otherUserIds.Select(UserGroup).ToList())
             .SendAsync("TypingChanged", new { conversationId, userId, isTyping }, Context.ConnectionAborted);
     }

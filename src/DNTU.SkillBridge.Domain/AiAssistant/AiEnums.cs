@@ -39,6 +39,13 @@ public enum AiProactiveFrequency
     OFF = 3,
 }
 
+public enum AiResponseLength
+{
+    CONCISE = 1,
+    BALANCED = 2,
+    DETAILED = 3,
+}
+
 public enum AiMessageRole
 {
     USER = 1,
@@ -54,4 +61,16 @@ public enum AiPendingActionStatus
     CANCELLED = 3,
     EXPIRED = 4,
     FAILED = 5,
+    EXECUTING = 6,
+}
+
+public enum AiAgentRunStatus
+{
+    RUNNING = 1,
+    AWAITING_CLIENT = 2,
+    AWAITING_CONFIRMATION = 3,
+    COMPLETED = 4,
+    CANCELLED = 5,
+    FAILED = 6,
+    EXPIRED = 7,
 }

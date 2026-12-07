@@ -258,6 +258,48 @@ public sealed class ChatAndSocialEndpointTests(CatalogApiFactory factory)
             (await student.GetAsync($"/api/v1/chat/conversations/{conversation.Id}/messages")).StatusCode);
     }
 
+    [Fact]
+    public async Task ReopenProject_IdempotentSend_PinSearch_And_SelfReportRejected_Work()
+    {
+        var company = await CreateVerifiedCompanyAsync();
+        var admin = await CreateAdminClientAsync();
+        var skillIds = await GetActiveSkillIdsAsync(1);
+        var projectId = await PublishProjectAsync(company, admin, $"{prefix} Reopen", skillIds);
+
+        // Mở lại phòng chat dự án 2 lần liên tiếp KHÔNG được crash 500
+        var open1 = await company.PostAsync($"/api/v1/chat/conversations/project/{projectId}", null);
+        Assert.Equal(HttpStatusCode.OK, open1.StatusCode);
+        var open2 = await company.PostAsync($"/api/v1/chat/conversations/project/{projectId}", null);
+        Assert.Equal(HttpStatusCode.OK, open2.StatusCode);
+        var convId = (await open2.Content.ReadFromJsonAsync<Envelope<ConversationDto>>(Json))!.Data.Id;
+
+        // Idempotency theo clientMessageId
+        var clientMessageId = $"cid-{Guid.NewGuid():N}";
+        var send1 = await company.PostAsJsonAsync($"/api/v1/chat/conversations/{convId}/messages",
+            new { messageType = "TEXT", content = "Thông báo sprint tuần này", clientMessageId }, Json);
+        Assert.Equal(HttpStatusCode.OK, send1.StatusCode);
+        var msg1 = (await send1.Content.ReadFromJsonAsync<Envelope<MessageDto>>(Json))!.Data;
+
+        var send2 = await company.PostAsJsonAsync($"/api/v1/chat/conversations/{convId}/messages",
+            new { messageType = "TEXT", content = "Thông báo sprint tuần này", clientMessageId }, Json);
+        Assert.Equal(HttpStatusCode.OK, send2.StatusCode);
+        var msg2 = (await send2.Content.ReadFromJsonAsync<Envelope<MessageDto>>(Json))!.Data;
+        Assert.Equal(msg1.Id, msg2.Id);
+
+        // Không thể tự báo cáo tin nhắn của chính mình
+        var selfReport = await company.PostAsJsonAsync("/api/v1/chat/reports",
+            new { messageId = msg1.Id, reason = "Tự báo cáo thử nghiệm" }, Json);
+        Assert.Equal(HttpStatusCode.BadRequest, selfReport.StatusCode);
+
+        // Ghim và tìm kiếm tin nhắn
+        Assert.Equal(HttpStatusCode.OK,
+            (await company.PostAsync($"/api/v1/chat/conversations/{convId}/messages/{msg1.Id}/pin", null)).StatusCode);
+        var searchRes = await company.GetAsync($"/api/v1/chat/conversations/{convId}/messages/search?q=sprint");
+        Assert.Equal(HttpStatusCode.OK, searchRes.StatusCode);
+        var matched = (await searchRes.Content.ReadFromJsonAsync<ListEnvelope<MessageDto>>(Json))!.Data;
+        Assert.Contains(matched, m => m.Id == msg1.Id);
+    }
+
     // ---------- Social: Follow & Feed ----------
 
     [Fact]

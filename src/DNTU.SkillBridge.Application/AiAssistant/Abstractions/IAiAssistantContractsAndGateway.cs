@@ -22,6 +22,8 @@ public interface IAiAssistantRepository
     Task<IReadOnlyList<AiChatSession>> ListUserSessionsAsync(Guid userId, int take, CancellationToken cancellationToken);
     Task<IReadOnlyList<AiChatSession>> ListGuestSessionsAsync(string guestSessionId, int take, CancellationToken cancellationToken);
     Task<AiChatSession?> GetSessionAsync(Guid sessionId, bool includeMessages, CancellationToken cancellationToken);
+    Task<AiChatSession?> GetSessionAsync(Guid sessionId, bool includeMessages, int? recentMessageLimit, CancellationToken cancellationToken) =>
+        GetSessionAsync(sessionId, includeMessages, cancellationToken);
     Task AddSessionAsync(AiChatSession session, CancellationToken cancellationToken);
     Task AddMessageAsync(AiChatMessage message, CancellationToken cancellationToken);
     Task<AiChatMessage?> GetMessageAsync(Guid messageId, CancellationToken cancellationToken);
@@ -31,13 +33,20 @@ public interface IAiAssistantRepository
     Task<AiPendingAction?> GetPendingActionAsync(Guid pendingActionId, CancellationToken cancellationToken);
     Task<IReadOnlyList<AiPendingAction>> ListPendingActionsForSessionAsync(Guid sessionId, Guid userId, CancellationToken cancellationToken);
 
+    Task AddAgentRunAsync(AiAgentRun run, CancellationToken cancellationToken);
+    Task<AiAgentRun?> GetAgentRunAsync(Guid runId, CancellationToken cancellationToken);
+    Task<AiAgentRun?> GetLatestActiveAgentRunForUserAsync(Guid userId, CancellationToken cancellationToken);
+    Task<int> MarkExpiredAgentRunsAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken);
+
     Task AddUsageLogAsync(AiUsageAndActionLog log, CancellationToken cancellationToken);
     Task<int> CountUserRequestsSinceAsync(Guid userId, DateTimeOffset sinceUtc, CancellationToken cancellationToken);
     Task<long> SumUserTokensSinceAsync(Guid userId, DateTimeOffset sinceUtc, CancellationToken cancellationToken);
     Task<int> CountGuestRequestsSinceAsync(string guestSessionId, DateTimeOffset sinceUtc, CancellationToken cancellationToken);
     Task<IReadOnlyList<AiUsageAndActionLog>> ListUsageLogsSinceAsync(DateTimeOffset sinceUtc, int take, CancellationToken cancellationToken);
+    Task<AiUsageAnalyticsAggregate> GetUsageAnalyticsAggregateAsync(DateTimeOffset weekStartUtc, CancellationToken cancellationToken);
 
     Task SaveChangesAsync(CancellationToken cancellationToken);
+    Task<bool> TrySaveChangesAsync(CancellationToken cancellationToken);
 }
 
 public sealed record LlmToolDefinition(
@@ -116,3 +125,18 @@ public interface IAiSecretEncryptionService
     string Decrypt(string cipherText);
     string Mask(string plainText);
 }
+
+public sealed record AiUsageDailyAggregate(
+    int Year,
+    int Month,
+    int Day,
+    int Requests,
+    long Tokens,
+    int GuardrailBlocked,
+    int MutatingActions);
+
+public sealed record AiUsageAnalyticsAggregate(
+    IReadOnlyList<AiUsageDailyAggregate> DailyBuckets,
+    IReadOnlyList<AiRoleUsagePoint> ByRole,
+    IReadOnlyList<AiProviderUsagePoint> ByModel,
+    IReadOnlyList<AiUsageAndActionLog> RecentLogs);

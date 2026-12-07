@@ -29,7 +29,9 @@ public sealed record UserAiPreferenceResponse(
     bool EnableSelectionPopover,
     bool EnableVoiceAutoSpeak,
     decimal VoiceSpeechRate,
-    string PreferredLanguage);
+    string PreferredLanguage,
+    string ResponseLength = "BALANCED",
+    string? CustomInstructions = null);
 
 public sealed record UpdateUserAiPreferenceRequest(
     string AssistantName,
@@ -44,7 +46,9 @@ public sealed record UpdateUserAiPreferenceRequest(
     bool EnableSelectionPopover,
     bool EnableVoiceAutoSpeak,
     decimal VoiceSpeechRate,
-    string PreferredLanguage);
+    string PreferredLanguage,
+    string? ResponseLength = null,
+    string? CustomInstructions = null);
 
 public sealed record AiBootstrapResponse(
     bool IsEnabled,
@@ -58,7 +62,10 @@ public sealed record AiBootstrapResponse(
     Guid? DefaultDeepModelProfileId,
     IReadOnlyCollection<AiSelectableModelResponse> SelectableModels,
     UserAiPreferenceResponse Preferences,
-    bool HasAnyActiveKey = false);
+    bool HasAnyActiveKey = false,
+    bool EnableAgentUiControl = false,
+    int MaxAgentSteps = 15,
+    int AgentRunTokenBudget = 120000);
 
 // ---------- Chat Sessions, Messages, Streaming & UI Actions ----------
 
@@ -95,7 +102,8 @@ public sealed record AiPendingActionSummary(
     string RiskLevel,
     string Status,
     JsonElement DiffPreview,
-    DateTimeOffset ExpiresAt);
+    DateTimeOffset ExpiresAt,
+    Guid? AgentRunId = null);
 
 public sealed record AiChatAttachmentDto(
     string Url,
@@ -103,6 +111,13 @@ public sealed record AiChatAttachmentDto(
     string FileName,
     string ContentType,
     long SizeBytes);
+
+public sealed record AiToolTraceEntry(
+    int Step,
+    string ToolName,
+    string? Summary,
+    bool Success,
+    string? Route = null);
 
 public sealed record AiChatMessageResponse(
     Guid Id,
@@ -120,7 +135,42 @@ public sealed record AiChatMessageResponse(
     IReadOnlyCollection<string> Suggestions,
     int? FeedbackRating,
     DateTimeOffset CreatedAt,
-    IReadOnlyCollection<AiChatAttachmentDto>? Attachments = null);
+    IReadOnlyCollection<AiChatAttachmentDto>? Attachments = null,
+    IReadOnlyCollection<AiToolTraceEntry>? ToolTrace = null);
+
+public sealed record AiClientToolCallDto(
+    string CallId,
+    string Name,
+    JsonElement Arguments);
+
+public sealed record AiClientToolResultDto(
+    string CallId,
+    string Name,
+    bool Success,
+    string Output,
+    string? Summary = null);
+
+public sealed record AiRunContinueRequest(
+    IReadOnlyCollection<AiClientToolResultDto> Results,
+    string? ClientRoute = null,
+    string? PageTitle = null,
+    Guid? ResolvedPendingActionId = null,
+    bool? PendingActionApproved = null);
+
+public sealed record AiAgentRunStatusResponse(
+    Guid Id,
+    Guid SessionId,
+    string Status,
+    int StepCount,
+    int PromptTokens,
+    int CompletionTokens,
+    string? ClientRoute,
+    string? PageTitle,
+    IReadOnlyCollection<AiClientToolCallDto> PendingCalls,
+    IReadOnlyCollection<AiToolTraceEntry> ToolTrace,
+    DateTimeOffset ExpiresAt,
+    DateTimeOffset? CompletedAt,
+    string? ErrorMessage);
 
 public sealed record AiChatSessionDetailResponse(
     AiChatSessionSummaryResponse Session,
@@ -181,7 +231,8 @@ public sealed record ConfirmAiActionResponse(
     string Status,
     string Message,
     IReadOnlyCollection<AiUiActionCommand> UiActions,
-    IReadOnlyCollection<AiInteractiveCardPayload> ResultCards);
+    IReadOnlyCollection<AiInteractiveCardPayload> ResultCards,
+    Guid? AgentRunId = null);
 
 // ---------- Admin Configuration, Key Pool, Model Registry & Analytics ----------
 
@@ -200,7 +251,10 @@ public sealed record AdminAiSystemConfigResponse(
     int NudgeCooldownMinutes,
     int GuestHourlyMessageLimit,
     string RoleQuotasJson,
-    DateTimeOffset? UpdatedAt);
+    DateTimeOffset? UpdatedAt,
+    bool EnableAgentUiControl = false,
+    int MaxAgentSteps = 15,
+    int AgentRunTokenBudget = 120000);
 
 public sealed record UpdateAdminAiSystemConfigRequest(
     bool IsEnabled,
@@ -216,7 +270,10 @@ public sealed record UpdateAdminAiSystemConfigRequest(
     bool ProactiveNudgesEnabled,
     int NudgeCooldownMinutes,
     int GuestHourlyMessageLimit,
-    string RoleQuotasJson);
+    string RoleQuotasJson,
+    bool EnableAgentUiControl = false,
+    int MaxAgentSteps = 15,
+    int AgentRunTokenBudget = 120000);
 
 public sealed record AdminAiApiKeyResponse(
     Guid Id,

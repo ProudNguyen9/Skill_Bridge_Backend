@@ -14,14 +14,15 @@ namespace DNTU.SkillBridge.Api.Controllers;
 public sealed class FilesController(
     IFileStorage fileStorage,
     IFileService fileService,
-    ICurrentUser currentUser) : ControllerBase
+    ICurrentUser currentUser,
+    ISignedMediaUrlService signedMediaUrlService) : ControllerBase
 {
     /// <summary>
     /// Lấy danh sách files từ S3/Filebase bucket hoặc thông tin chi tiết một file nếu truyền key.
     /// </summary>
     [HttpGet("/files")]
     [HttpGet("api/v1/files")]
-    [AllowAnonymous]
+    [Authorize(Roles = "ADMIN,SUPER_ADMIN")]
     [ProducesResponseType(typeof(IReadOnlyList<StorageItemDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetFiles(
         [FromQuery] string? prefix = null,
@@ -61,7 +62,11 @@ public sealed class FilesController(
     [HttpGet("/files/view")]
     [HttpGet("api/v1/files/view")]
     [AllowAnonymous]
-    public async Task<IActionResult> ViewFile([FromQuery] string key, CancellationToken cancellationToken = default)
+    public async Task<IActionResult> ViewFile(
+        [FromQuery] string key,
+        [FromQuery] string? sig = null,
+        [FromQuery] long? exp = null,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(key))
         {
@@ -72,6 +77,24 @@ public sealed class FilesController(
         if (cleanKey.Contains("..", StringComparison.Ordinal))
         {
             return BadRequest(new { message = "Key không hợp lệ." });
+        }
+
+        var isPrivate = SignedMediaUrlHelper.IsPrivateMediaKey(cleanKey);
+        if (isPrivate)
+        {
+            var normalizedPrivate = SignedMediaUrlHelper.NormalizeStorageKey(cleanKey);
+            var purpose = normalizedPrivate.StartsWith("chat/", StringComparison.OrdinalIgnoreCase)
+                ? SignedMediaUrlHelper.PurposeChatView
+                : SignedMediaUrlHelper.PurposeAiView;
+            var isAdmin = HttpContext.User.Identity?.IsAuthenticated == true &&
+                          (HttpContext.User.IsInRole("ADMIN") || HttpContext.User.IsInRole("SUPER_ADMIN"));
+            var hasValidSig = signedMediaUrlService.Verify(purpose, cleanKey, sig, exp);
+            if (!isAdmin && !hasValidSig)
+            {
+                return HttpContext.User.Identity?.IsAuthenticated == true ? Forbid() : Unauthorized();
+            }
+
+            Response.Headers.CacheControl = "private, max-age=3600";
         }
 
         var webRoot = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "wwwroot"));
@@ -121,7 +144,7 @@ public sealed class FilesController(
     /// </summary>
     [HttpPost("/files")]
     [HttpPost("api/v1/files")]
-    [AllowAnonymous]
+    [Authorize]
     [Consumes("multipart/form-data")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -133,6 +156,20 @@ public sealed class FilesController(
         if (file is null || file.Length == 0)
         {
             return BadRequest(new { message = "Vui lòng chọn một file hợp lệ để tải lên." });
+        }
+
+        if (!string.IsNullOrWhiteSpace(customKey))
+        {
+            var trimmedCustom = customKey.TrimStart('/').Replace('\\', '/');
+            if (trimmedCustom.Contains("..", StringComparison.Ordinal))
+            {
+                return BadRequest(new { message = "Key không hợp lệ." });
+            }
+
+            if (SignedMediaUrlHelper.IsPrivateMediaKey(trimmedCustom))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "Không thể tải trực tiếp vào thư mục riêng tư." });
+            }
         }
 
         var extension = Path.GetExtension(file.FileName);
@@ -182,7 +219,7 @@ public sealed class FilesController(
     /// </summary>
     [HttpDelete("/files")]
     [HttpDelete("api/v1/files")]
-    [AllowAnonymous]
+    [Authorize(Roles = "ADMIN,SUPER_ADMIN")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> DeleteFile(
@@ -235,6 +272,15 @@ public sealed class FilesController(
         var targetKey = key ?? queryKey;
         if (string.IsNullOrWhiteSpace(targetKey)) return BadRequest();
         var cleanKey = targetKey.TrimStart('/').Replace('\\', '/');
+        if (cleanKey.Contains("..", StringComparison.Ordinal))
+        {
+            return BadRequest(new { message = "Key không hợp lệ." });
+        }
+
+        if (SignedMediaUrlHelper.IsPrivateMediaKey(cleanKey))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Tệp riêng tư yêu cầu URL có chữ ký hợp lệ." });
+        }
         var webRoot = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
         var filePath = Path.Combine(webRoot, "uploads", cleanKey);
         if (!System.IO.File.Exists(filePath))

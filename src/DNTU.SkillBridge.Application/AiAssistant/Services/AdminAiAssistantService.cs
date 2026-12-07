@@ -59,7 +59,10 @@ public sealed class AdminAiAssistantService(
             request.ProactiveNudgesEnabled,
             request.NudgeCooldownMinutes,
             request.GuestHourlyMessageLimit,
-            request.RoleQuotasJson);
+            request.RoleQuotasJson,
+            request.EnableAgentUiControl,
+            request.MaxAgentSteps > 0 ? request.MaxAgentSteps : 15,
+            request.AgentRunTokenBudget > 0 ? request.AgentRunTokenBudget : 120000);
 
         administrationRepository.AddAuditLog(new AuditLog(
             actorUserId,
@@ -289,45 +292,33 @@ public sealed class AdminAiAssistantService(
         var now = DateTimeOffset.UtcNow;
         var todayStart = new DateTimeOffset(now.Date, TimeSpan.Zero);
         var weekStart = todayStart.AddDays(-13);
+        var sevenDaysAgo = todayStart.AddDays(-6);
 
-        var logs = await aiRepository.ListUsageLogsSinceAsync(weekStart, 500, cancellationToken);
+        var agg = await aiRepository.GetUsageAnalyticsAggregateAsync(weekStart, cancellationToken);
         var keys = await aiRepository.ListApiKeysAsync(activeOnly: false, cancellationToken);
         var models = await aiRepository.ListModelProfilesAsync(enabledOnly: false, cancellationToken);
 
-        var todayLogs = logs.Where(x => x.CreatedAt >= todayStart).ToList();
-        var weekLogs = logs.Where(x => x.CreatedAt >= todayStart.AddDays(-6)).ToList();
+        var bucketByDay = agg.DailyBuckets.ToDictionary(b => (b.Year, b.Month, b.Day));
+        bucketByDay.TryGetValue((todayStart.Year, todayStart.Month, todayStart.Day), out var todayBucket);
 
         var dailyTrend = Enumerable.Range(0, 14)
             .Select(offset => todayStart.AddDays(-13 + offset))
             .Select(day =>
             {
-                var nextDay = day.AddDays(1);
-                var items = logs.Where(l => l.CreatedAt >= day && l.CreatedAt < nextDay).ToList();
+                bucketByDay.TryGetValue((day.Year, day.Month, day.Day), out var b);
                 return new AiDailyUsagePoint(
                     day.ToString("dd/MM"),
-                    items.Count,
-                    items.Sum(i => (long)i.PromptTokens + i.CompletionTokens),
-                    items.Count(i => i.WasGuardrailBlocked));
+                    b?.Requests ?? 0,
+                    b?.Tokens ?? 0,
+                    b?.GuardrailBlocked ?? 0);
             })
             .ToList();
 
-        var byRole = logs
-            .GroupBy(l => l.ActorRole)
-            .Select(g => new AiRoleUsagePoint(g.Key, g.Count(), g.Sum(i => (long)i.PromptTokens + i.CompletionTokens)))
-            .OrderByDescending(x => x.Requests)
+        var last7Days = agg.DailyBuckets
+            .Where(b => new DateTimeOffset(b.Year, b.Month, b.Day, 0, 0, 0, TimeSpan.Zero) >= sevenDaysAgo)
             .ToList();
 
-        var byModel = logs
-            .Where(l => !string.IsNullOrWhiteSpace(l.ModelId))
-            .GroupBy(l => new { l.Provider, l.ModelId })
-            .Select(g => new AiProviderUsagePoint(g.Key.Provider, g.Key.ModelId, g.Count(), g.Sum(i => (long)i.PromptTokens + i.CompletionTokens)))
-            .OrderByDescending(x => x.Tokens)
-            .Take(10)
-            .ToList();
-
-        var recentLogs = logs
-            .OrderByDescending(l => l.CreatedAt)
-            .Take(60)
+        var recentLogs = agg.RecentLogs
             .Select(l => new AdminAiUsageLogItemResponse(
                 l.Id,
                 l.UserId,
@@ -348,16 +339,16 @@ public sealed class AdminAiAssistantService(
             .ToList();
 
         return new AdminAiAnalyticsResponse(
-            todayLogs.Count,
-            todayLogs.Sum(i => (long)i.PromptTokens + i.CompletionTokens),
+            todayBucket?.Requests ?? 0,
+            todayBucket?.Tokens ?? 0,
             keys.Count(k => k.IsActive && (k.CooldownUntil is null || k.CooldownUntil <= now)),
             keys.Count,
             models.Count(m => m.IsEnabled),
-            weekLogs.Count(i => i.WasGuardrailBlocked),
-            weekLogs.Count(i => i.MutatingActionExecuted),
+            last7Days.Sum(b => b.GuardrailBlocked),
+            last7Days.Sum(b => b.MutatingActions),
             dailyTrend,
-            byRole,
-            byModel,
+            agg.ByRole,
+            agg.ByModel,
             recentLogs);
     }
 
@@ -391,7 +382,10 @@ public sealed class AdminAiAssistantService(
             config.NudgeCooldownMinutes,
             config.GuestHourlyMessageLimit,
             config.RoleQuotasJson,
-            config.UpdatedAt);
+            config.UpdatedAt,
+            config.EnableAgentUiControl,
+            config.MaxAgentSteps,
+            config.AgentRunTokenBudget);
     }
 
     private static AdminAiApiKeyResponse MapKey(AiApiKey key) => new(
