@@ -8,6 +8,9 @@ public sealed class AiSystemConfig : AuditableEntity
     public bool AllowGuestAccess { get; private set; } = true;
     public bool AllowUserModelSwitch { get; private set; } = true;
     public bool EnableUiActionExecution { get; private set; } = true;
+    public bool EnableAgentUiControl { get; private set; }
+    public int MaxAgentSteps { get; private set; } = 15;
+    public int AgentRunTokenBudget { get; private set; } = 120000;
     public Guid? DefaultFastModelProfileId { get; private set; }
     public Guid? DefaultDeepModelProfileId { get; private set; }
     public decimal Temperature { get; private set; } = 0.45m;
@@ -38,6 +41,9 @@ public sealed class AiSystemConfig : AuditableEntity
             AllowGuestAccess = true,
             AllowUserModelSwitch = true,
             EnableUiActionExecution = true,
+            EnableAgentUiControl = false,
+            MaxAgentSteps = 15,
+            AgentRunTokenBudget = 120000,
             DefaultFastModelProfileId = fastModelId,
             DefaultDeepModelProfileId = deepModelId,
             Temperature = 0.45m,
@@ -63,12 +69,18 @@ public sealed class AiSystemConfig : AuditableEntity
         bool proactiveNudgesEnabled,
         int nudgeCooldownMinutes,
         int guestHourlyMessageLimit,
-        string roleQuotasJson)
+        string roleQuotasJson,
+        bool enableAgentUiControl = false,
+        int maxAgentSteps = 15,
+        int agentRunTokenBudget = 120000)
     {
         IsEnabled = isEnabled;
         AllowGuestAccess = allowGuestAccess;
         AllowUserModelSwitch = allowUserModelSwitch;
         EnableUiActionExecution = enableUiActionExecution;
+        EnableAgentUiControl = enableAgentUiControl;
+        MaxAgentSteps = Math.Clamp(maxAgentSteps, 4, 30);
+        AgentRunTokenBudget = Math.Clamp(agentRunTokenBudget, 10000, 500000);
         DefaultFastModelProfileId = defaultFastModelProfileId;
         DefaultDeepModelProfileId = defaultDeepModelProfileId;
         Temperature = Math.Clamp(temperature, 0m, 1.5m);
@@ -241,6 +253,8 @@ public sealed class UserAiPreference : AuditableEntity
     public bool EnableVoiceAutoSpeak { get; private set; }
     public decimal VoiceSpeechRate { get; private set; } = 1.05m;
     public string PreferredLanguage { get; private set; } = "vi";
+    public AiResponseLength ResponseLength { get; private set; } = AiResponseLength.BALANCED;
+    public string? CustomInstructions { get; private set; }
 
     private UserAiPreference() { }
 
@@ -259,10 +273,14 @@ public sealed class UserAiPreference : AuditableEntity
         bool enableSelectionPopover,
         bool enableVoiceAutoSpeak,
         decimal voiceSpeechRate,
-        string preferredLanguage)
+        string preferredLanguage,
+        AiResponseLength responseLength = AiResponseLength.BALANCED,
+        string? customInstructions = null)
     {
-        AssistantName = string.IsNullOrWhiteSpace(assistantName) ? "Cú Trí Tuệ" : assistantName.Trim()[..Math.Min(60, assistantName.Trim().Length)];
-        UserHonorific = string.IsNullOrWhiteSpace(userHonorific) ? null : userHonorific.Trim()[..Math.Min(40, userHonorific.Trim().Length)];
+        var cleanName = SanitizeSingleLinePromptText(assistantName, 60);
+        AssistantName = string.IsNullOrWhiteSpace(cleanName) ? "Cú Trí Tuệ" : cleanName;
+        var cleanHonorific = SanitizeSingleLinePromptText(userHonorific, 40);
+        UserHonorific = string.IsNullOrWhiteSpace(cleanHonorific) ? null : cleanHonorific;
         PersonaStyle = personaStyle;
         AvatarSkin = avatarSkin;
         PreferredModelProfileId = preferredModelProfileId;
@@ -274,6 +292,87 @@ public sealed class UserAiPreference : AuditableEntity
         EnableVoiceAutoSpeak = enableVoiceAutoSpeak;
         VoiceSpeechRate = Math.Clamp(voiceSpeechRate, 0.7m, 1.6m);
         PreferredLanguage = string.Equals(preferredLanguage, "vi-en", StringComparison.OrdinalIgnoreCase) ? "vi-en" : "vi";
+        ResponseLength = Enum.IsDefined(responseLength) ? responseLength : AiResponseLength.BALANCED;
+        CustomInstructions = SanitizeCustomInstructions(customInstructions, 500);
+    }
+
+    private static string SanitizeSingleLinePromptText(string? raw, int maxLen)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return string.Empty;
+        }
+
+        var sb = new System.Text.StringBuilder(Math.Min(raw.Length, maxLen));
+        var prevSpace = false;
+        foreach (var ch in raw.Trim())
+        {
+            if (ch is '\r' or '\n' or '\t' || char.IsControl(ch))
+            {
+                if (!prevSpace && sb.Length > 0)
+                {
+                    sb.Append(' ');
+                    prevSpace = true;
+                }
+                continue;
+            }
+
+            if (ch is '*' or '#' or '`')
+            {
+                continue;
+            }
+
+            if (char.IsWhiteSpace(ch))
+            {
+                if (!prevSpace && sb.Length > 0)
+                {
+                    sb.Append(' ');
+                    prevSpace = true;
+                }
+                continue;
+            }
+
+            sb.Append(ch);
+            prevSpace = false;
+            if (sb.Length >= maxLen)
+            {
+                break;
+            }
+        }
+
+        return sb.ToString().Trim();
+    }
+
+    private static string? SanitizeCustomInstructions(string? raw, int maxLen)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var normalized = raw.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        var sb = new System.Text.StringBuilder(Math.Min(normalized.Length, maxLen));
+        foreach (var ch in normalized.Trim())
+        {
+            if (ch != '\n' && char.IsControl(ch))
+            {
+                continue;
+            }
+
+            if (ch is '`')
+            {
+                continue;
+            }
+
+            sb.Append(ch);
+            if (sb.Length >= maxLen)
+            {
+                break;
+            }
+        }
+
+        var clean = sb.ToString().Trim();
+        return string.IsNullOrWhiteSpace(clean) ? null : clean;
     }
 }
 
@@ -350,6 +449,7 @@ public sealed class AiChatMessage : AuditableEntity
     public string? UiActionsJson { get; private set; }
     public string? SuggestionsJson { get; private set; }
     public string? AttachmentsJson { get; private set; }
+    public string? ToolTraceJson { get; private set; }
     public int? FeedbackRating { get; private set; }
 
     public AiChatSession Session { get; private set; } = null!;
@@ -370,7 +470,8 @@ public sealed class AiChatMessage : AuditableEntity
         string? interactiveCardsJson = null,
         string? uiActionsJson = null,
         string? suggestionsJson = null,
-        string? attachmentsJson = null)
+        string? attachmentsJson = null,
+        string? toolTraceJson = null)
     {
         SessionId = sessionId;
         Role = role;
@@ -386,6 +487,7 @@ public sealed class AiChatMessage : AuditableEntity
         UiActionsJson = uiActionsJson;
         SuggestionsJson = suggestionsJson;
         AttachmentsJson = attachmentsJson;
+        ToolTraceJson = toolTraceJson;
     }
 
     public void SetFeedback(int? rating) => FeedbackRating = rating is -1 or 1 ? rating : null;
@@ -405,6 +507,8 @@ public sealed class AiPendingAction : AuditableEntity
     public DateTimeOffset ExpiresAt { get; private set; }
     public DateTimeOffset? ResolvedAt { get; private set; }
     public string? ResultMessage { get; private set; }
+    public Guid? AgentRunId { get; private set; }
+    public byte[] RowVersion { get; private set; } = [];
 
     private AiPendingAction() { }
 
@@ -417,7 +521,8 @@ public sealed class AiPendingAction : AuditableEntity
         string argumentsJson,
         string diffPreviewJson,
         string riskLevel = "MEDIUM",
-        TimeSpan? ttl = null)
+        TimeSpan? ttl = null,
+        Guid? agentRunId = null)
     {
         SessionId = sessionId;
         UserId = userId;
@@ -428,9 +533,12 @@ public sealed class AiPendingAction : AuditableEntity
         DiffPreviewJson = string.IsNullOrWhiteSpace(diffPreviewJson) ? "{}" : diffPreviewJson;
         RiskLevel = riskLevel;
         ExpiresAt = DateTimeOffset.UtcNow.Add(ttl ?? TimeSpan.FromMinutes(20));
+        AgentRunId = agentRunId;
     }
 
     public bool IsActionable(DateTimeOffset now) => Status == AiPendingActionStatus.PENDING && ExpiresAt > now;
+
+    public void MarkExecuting() => Status = AiPendingActionStatus.EXECUTING;
 
     public void MarkConfirmed(string? resultMessage = null)
     {
@@ -503,7 +611,8 @@ public sealed class AiUsageAndActionLog : BaseEntity
         string? clientRoute)
     {
         UserId = userId;
-        GuestSessionId = guestSessionId;
+        var cleanGuest = string.IsNullOrWhiteSpace(guestSessionId) ? null : guestSessionId.Trim();
+        GuestSessionId = cleanGuest is not null && cleanGuest.Length > 120 ? cleanGuest[..120] : cleanGuest;
         ActorRole = string.IsNullOrWhiteSpace(actorRole) ? "GUEST" : actorRole.Trim();
         SessionId = sessionId;
         ApiKeyId = apiKeyId;
@@ -519,5 +628,186 @@ public sealed class AiUsageAndActionLog : BaseEntity
         OutcomeStatus = outcomeStatus;
         ClientRoute = clientRoute;
         CreatedAt = DateTimeOffset.UtcNow;
+    }
+}
+
+public sealed class AiAgentRun : AuditableEntity
+{
+    public static readonly TimeSpan DefaultIdleTtl = TimeSpan.FromMinutes(10);
+
+    public Guid SessionId { get; private set; }
+    public Guid UserId { get; private set; }
+    public Guid? ModelProfileId { get; private set; }
+    public AiAgentRunStatus Status { get; private set; } = AiAgentRunStatus.RUNNING;
+    public string TurnsJson { get; private set; } = "[]";
+    public string PendingCallsJson { get; private set; } = "[]";
+    public string ToolTraceJson { get; private set; } = "[]";
+    public string? ClientRoute { get; private set; }
+    public string? PageTitle { get; private set; }
+    public int StepCount { get; private set; }
+    public int PromptTokens { get; private set; }
+    public int CompletionTokens { get; private set; }
+    public DateTimeOffset ExpiresAt { get; private set; }
+    public DateTimeOffset? CompletedAt { get; private set; }
+    public string? ErrorMessage { get; private set; }
+    public byte[] RowVersion { get; private set; } = [];
+
+    private AiAgentRun() { }
+
+    public AiAgentRun(
+        Guid sessionId,
+        Guid userId,
+        Guid? modelProfileId,
+        string turnsJson,
+        string? clientRoute = null,
+        string? pageTitle = null,
+        TimeSpan? ttl = null)
+    {
+        SessionId = sessionId;
+        UserId = userId;
+        ModelProfileId = modelProfileId;
+        Status = AiAgentRunStatus.RUNNING;
+        TurnsJson = string.IsNullOrWhiteSpace(turnsJson) ? "[]" : turnsJson;
+        PendingCallsJson = "[]";
+        ToolTraceJson = "[]";
+        ClientRoute = clientRoute;
+        PageTitle = pageTitle;
+        ExpiresAt = DateTimeOffset.UtcNow.Add(ttl ?? DefaultIdleTtl);
+    }
+
+    public int TotalTokens => PromptTokens + CompletionTokens;
+
+    public bool IsExpired(DateTimeOffset now) => ExpiresAt <= now;
+
+    public bool CanContinue(DateTimeOffset now) =>
+        (Status == AiAgentRunStatus.AWAITING_CLIENT || Status == AiAgentRunStatus.AWAITING_CONFIRMATION)
+        && !IsExpired(now);
+
+    public bool IsActiveForGuard(DateTimeOffset now) =>
+        (Status is AiAgentRunStatus.RUNNING or AiAgentRunStatus.AWAITING_CLIENT or AiAgentRunStatus.AWAITING_CONFIRMATION)
+        && !IsExpired(now);
+
+    public void UpdateRoute(string? clientRoute, string? pageTitle)
+    {
+        if (!string.IsNullOrWhiteSpace(clientRoute))
+        {
+            ClientRoute = clientRoute.Length > 300 ? clientRoute[..300] : clientRoute;
+        }
+
+        if (!string.IsNullOrWhiteSpace(pageTitle))
+        {
+            PageTitle = pageTitle.Length > 200 ? pageTitle[..200] : pageTitle;
+        }
+    }
+
+    public void MarkRunning(string turnsJson, string? clientRoute = null, string? pageTitle = null, string? toolTraceJson = null)
+    {
+        if (Status is AiAgentRunStatus.COMPLETED or AiAgentRunStatus.CANCELLED or AiAgentRunStatus.FAILED or AiAgentRunStatus.EXPIRED)
+        {
+            throw new InvalidOperationException($"Cannot resume agent run in terminal status {Status}.");
+        }
+
+        Status = AiAgentRunStatus.RUNNING;
+        TurnsJson = string.IsNullOrWhiteSpace(turnsJson) ? "[]" : turnsJson;
+        if (!string.IsNullOrWhiteSpace(toolTraceJson))
+        {
+            ToolTraceJson = toolTraceJson;
+        }
+        PendingCallsJson = "[]";
+        UpdateRoute(clientRoute, pageTitle);
+        ExpiresAt = DateTimeOffset.UtcNow.Add(DefaultIdleTtl);
+    }
+
+    public void SetAwaitingClient(
+        string turnsJson,
+        string pendingCallsJson,
+        string toolTraceJson,
+        int stepCount,
+        int promptTokens,
+        int completionTokens,
+        string? clientRoute = null,
+        string? pageTitle = null)
+    {
+        Status = AiAgentRunStatus.AWAITING_CLIENT;
+        TurnsJson = string.IsNullOrWhiteSpace(turnsJson) ? "[]" : turnsJson;
+        PendingCallsJson = string.IsNullOrWhiteSpace(pendingCallsJson) ? "[]" : pendingCallsJson;
+        ToolTraceJson = string.IsNullOrWhiteSpace(toolTraceJson) ? "[]" : toolTraceJson;
+        StepCount = Math.Max(0, stepCount);
+        PromptTokens = Math.Max(0, promptTokens);
+        CompletionTokens = Math.Max(0, completionTokens);
+        UpdateRoute(clientRoute, pageTitle);
+        ExpiresAt = DateTimeOffset.UtcNow.Add(DefaultIdleTtl);
+    }
+
+    public void SetAwaitingConfirmation(
+        string turnsJson,
+        string pendingCallsJson,
+        string toolTraceJson,
+        int stepCount,
+        int promptTokens,
+        int completionTokens,
+        string? clientRoute = null,
+        string? pageTitle = null)
+    {
+        Status = AiAgentRunStatus.AWAITING_CONFIRMATION;
+        TurnsJson = string.IsNullOrWhiteSpace(turnsJson) ? "[]" : turnsJson;
+        PendingCallsJson = string.IsNullOrWhiteSpace(pendingCallsJson) ? "[]" : pendingCallsJson;
+        ToolTraceJson = string.IsNullOrWhiteSpace(toolTraceJson) ? "[]" : toolTraceJson;
+        StepCount = Math.Max(0, stepCount);
+        PromptTokens = Math.Max(0, promptTokens);
+        CompletionTokens = Math.Max(0, completionTokens);
+        UpdateRoute(clientRoute, pageTitle);
+        ExpiresAt = DateTimeOffset.UtcNow.Add(TimeSpan.FromMinutes(20));
+    }
+
+    public void MarkCompleted(
+        string turnsJson,
+        string toolTraceJson,
+        int stepCount,
+        int promptTokens,
+        int completionTokens)
+    {
+        Status = AiAgentRunStatus.COMPLETED;
+        TurnsJson = string.IsNullOrWhiteSpace(turnsJson) ? "[]" : turnsJson;
+        PendingCallsJson = "[]";
+        ToolTraceJson = string.IsNullOrWhiteSpace(toolTraceJson) ? "[]" : toolTraceJson;
+        StepCount = Math.Max(0, stepCount);
+        PromptTokens = Math.Max(0, promptTokens);
+        CompletionTokens = Math.Max(0, completionTokens);
+        CompletedAt = DateTimeOffset.UtcNow;
+    }
+
+    public void MarkCancelled(string? reason = null)
+    {
+        if (Status == AiAgentRunStatus.COMPLETED)
+        {
+            return;
+        }
+
+        Status = AiAgentRunStatus.CANCELLED;
+        PendingCallsJson = "[]";
+        CompletedAt = DateTimeOffset.UtcNow;
+        if (!string.IsNullOrWhiteSpace(reason))
+        {
+            ErrorMessage = reason.Length > 1000 ? reason[..1000] : reason;
+        }
+    }
+
+    public void MarkFailed(string error)
+    {
+        Status = AiAgentRunStatus.FAILED;
+        PendingCallsJson = "[]";
+        CompletedAt = DateTimeOffset.UtcNow;
+        ErrorMessage = string.IsNullOrWhiteSpace(error) ? "Unknown error" : (error.Length > 1000 ? error[..1000] : error);
+    }
+
+    public void MarkExpired()
+    {
+        if (Status is AiAgentRunStatus.RUNNING or AiAgentRunStatus.AWAITING_CLIENT or AiAgentRunStatus.AWAITING_CONFIRMATION)
+        {
+            Status = AiAgentRunStatus.EXPIRED;
+            PendingCallsJson = "[]";
+            CompletedAt = DateTimeOffset.UtcNow;
+        }
     }
 }

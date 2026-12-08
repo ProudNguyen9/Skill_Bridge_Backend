@@ -27,13 +27,13 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
     {
         var pairKey = Domain.Chat.Conversation.BuildDirectPairKey(userA, userB);
         return await dbContext.Conversations
-            .AsNoTracking()
+            .Include(c => c.Participants)
             .FirstOrDefaultAsync(c => c.DirectPairKey == pairKey, cancellationToken);
     }
 
     public Task<Conversation?> GetProjectConversationAsync(Guid projectId, CancellationToken cancellationToken) =>
         dbContext.Conversations
-            .AsNoTracking()
+            .Include(c => c.Participants)
             .FirstOrDefaultAsync(c => c.ProjectId == projectId && c.Type == ConversationType.PROJECT_GROUP, cancellationToken);
 
     public Task<bool> IsParticipantAsync(Guid conversationId, Guid userId, CancellationToken cancellationToken) =>
@@ -128,10 +128,13 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
                 c.AvatarUrl,
                 c.CreatedAt,
                 c.LastMessageAt,
+                c.PinnedMessageId,
                 LastMessageId = c.LastMessageId,
                 LastMessagePreview = c.LastMessagePreview,
-                LastMessageSenderUserId = c.LastMessage != null ? (Guid?)c.LastMessage.SenderUserId : null,
-                LastMessageSenderName = c.LastMessage != null && c.LastMessage.SenderUserId != Guid.Empty ? c.LastMessage.SenderUser.DisplayName : null,
+                LastMessageSenderUserId = c.LastMessage != null ? c.LastMessage.SenderUserId : null,
+                LastMessageSenderName = c.LastMessage != null && c.LastMessage.SenderUserId != null && c.LastMessage.SenderUserId != Guid.Empty
+                    ? c.LastMessage.SenderUser!.DisplayName
+                    : null,
                 LastMessageType = c.LastMessage != null ? (ChatMessageType?)c.LastMessage.MessageType : null,
                 LastMessageCreatedAt = c.LastMessage != null ? (DateTimeOffset?)c.LastMessage.CreatedAt : null,
                 ParticipantsCount = c.Participants.Count(p => p.LeftAt == null),
@@ -148,6 +151,10 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
                 .Select(p => (Guid?)p.UserId)
                 .FirstOrDefaultAsync(cancellationToken);
         }
+
+        var profile = otherUserId.HasValue
+            ? (await LoadUserProfileSummaryMapAsync([otherUserId.Value], cancellationToken)).GetValueOrDefault(otherUserId.Value)
+            : null;
 
         return new ChatConversationRow(
             conversation.Id,
@@ -171,9 +178,10 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
             conversation.CreatedAt,
             conversation.LastMessageAt,
             otherUserId,
-            otherUserId.HasValue ? await GetUserDisplayNameAsync(otherUserId.Value, cancellationToken) : null,
-            otherUserId.HasValue ? await ResolveProfileAvatarAsync(otherUserId.Value, cancellationToken) : null,
-            otherUserId.HasValue ? await ResolveProfileRoleAsync(otherUserId.Value, cancellationToken) : null);
+            profile?.DisplayName,
+            profile?.AvatarUrl,
+            profile?.Role,
+            conversation.PinnedMessageId);
     }
 
     public async Task<IReadOnlyList<ChatParticipantRow>> GetConversationParticipantsAsync(Guid conversationId, CancellationToken cancellationToken)
@@ -183,14 +191,16 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
             .Select(p => new { p.UserId, ParticipantRole = p.Role, p.RequestStatus, p.LastReadMessageId, p.LastReadAt, p.LeftAt })
             .ToListAsync(cancellationToken);
 
+        var profileMap = await LoadUserProfileSummaryMapAsync(rows.Select(r => r.UserId).Distinct().ToList(), cancellationToken);
         var result = new List<ChatParticipantRow>(rows.Count);
         foreach (var row in rows)
         {
+            profileMap.TryGetValue(row.UserId, out var profile);
             result.Add(new ChatParticipantRow(
                 row.UserId,
-                await GetUserDisplayNameAsync(row.UserId, cancellationToken) ?? string.Empty,
-                await ResolveProfileAvatarAsync(row.UserId, cancellationToken),
-                await ResolveProfileRoleAsync(row.UserId, cancellationToken),
+                profile?.DisplayName ?? string.Empty,
+                profile?.AvatarUrl,
+                profile?.Role ?? RoleNames.Student,
                 row.ParticipantRole,
                 row.RequestStatus,
                 row.LastReadMessageId,
@@ -203,10 +213,10 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
 
     public async Task<(Guid UserId, string DisplayName, string? AvatarUrl, string Role)?> GetUserDisplayAsync(Guid userId, CancellationToken cancellationToken)
     {
-        var user = await dbContext.Users.AsNoTracking()
-            .FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
-        if (user is null) return null;
-        return (user.Id, user.DisplayName, await ResolveProfileAvatarAsync(userId, cancellationToken), await ResolveProfileRoleAsync(userId, cancellationToken));
+        var map = await LoadUserProfileSummaryMapAsync([userId], cancellationToken);
+        return map.TryGetValue(userId, out var profile)
+            ? (userId, profile.DisplayName, profile.AvatarUrl, profile.Role)
+            : null;
     }
 
     // ---------- Hộp thư ----------
@@ -227,40 +237,38 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
         // Batch thông tin "đối phương" cho hội thoại Direct của cả trang.
         var others = await dbContext.ConversationParticipants.AsNoTracking()
             .Where(p => conversationIds.Contains(p.ConversationId) && p.UserId != userId && p.LeftAt == null)
-            .Select(p => new { p.ConversationId, p.UserId, p.User.DisplayName })
+            .Select(p => new { p.ConversationId, p.UserId })
             .ToListAsync(cancellationToken);
         var otherByConversation = others
             .GroupBy(o => o.ConversationId)
-            .ToDictionary(g => g.Key, g => g.First());
+            .ToDictionary(g => g.Key, g => g.First().UserId);
 
-        // Batch số chưa đọc của cả trang: gom LastReadAt của viewer.
-        var readStates = await dbContext.ConversationParticipants.AsNoTracking()
-            .Where(p => conversationIds.Contains(p.ConversationId) && p.UserId == userId)
-            .Select(p => new { p.ConversationId, p.LastReadAt })
-            .ToListAsync(cancellationToken);
-        var lastReadByConversation = readStates.ToDictionary(r => r.ConversationId, r => r.LastReadAt);
+        var otherUserIds = otherByConversation.Values.Distinct().ToList();
+        var profileMap = await LoadUserProfileSummaryMapAsync(otherUserIds, cancellationToken);
 
-        var unreadMessages = await dbContext.ChatMessages.AsNoTracking()
-            .Where(m => conversationIds.Contains(m.ConversationId)
-                && !m.IsDeleted
-                && CountableMessageTypes.Contains(m.MessageType)
-                && m.SenderUserId != userId)
-            .Select(m => new { m.ConversationId, m.CreatedAt })
-            .ToListAsync(cancellationToken);
+        // Batch số chưa đọc bằng SQL GroupBy — không kéo lịch sử tin nhắn về RAM.
+        var unreadCounts = await dbContext.ConversationParticipants.AsNoTracking()
+            .Where(p => p.UserId == userId && conversationIds.Contains(p.ConversationId))
+            .SelectMany(p => dbContext.ChatMessages
+                .Where(m => m.ConversationId == p.ConversationId
+                    && !m.IsDeleted
+                    && CountableMessageTypes.Contains(m.MessageType)
+                    && m.SenderUserId != userId
+                    && (p.LastReadAt == null || m.CreatedAt > p.LastReadAt))
+                .Select(m => m.ConversationId))
+            .GroupBy(cid => cid)
+            .Select(g => new { ConversationId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.ConversationId, x => x.Count, cancellationToken);
 
         var result = new List<ChatConversationRow>(rows.Count);
         foreach (var row in rows)
         {
-            lastReadByConversation.TryGetValue(row.Id, out var lastReadAt);
-            var unread = unreadMessages.Count(m => m.ConversationId == row.Id && (lastReadAt == null || m.CreatedAt > lastReadAt));
+            var unread = unreadCounts.TryGetValue(row.Id, out var c) ? c : 0;
 
-            Guid? otherUserId = null;
-            string? otherName = null;
-            if (row.Type == ConversationType.DIRECT && otherByConversation.TryGetValue(row.Id, out var other))
-            {
-                otherUserId = other.UserId;
-                otherName = other.DisplayName;
-            }
+            Guid? otherUserId = otherByConversation.TryGetValue(row.Id, out var foundOtherId) && row.Type == ConversationType.DIRECT
+                ? foundOtherId
+                : null;
+            UserProfileSummary? profile = otherUserId.HasValue && profileMap.TryGetValue(otherUserId.Value, out var p) ? p : null;
 
             result.Add(new ChatConversationRow(
                 row.Id,
@@ -284,9 +292,10 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
                 row.CreatedAt,
                 row.LastMessageAt,
                 otherUserId,
-                otherName,
-                otherUserId.HasValue ? await ResolveProfileAvatarAsync(otherUserId.Value, cancellationToken) : null,
-                otherUserId.HasValue ? await ResolveProfileRoleAsync(otherUserId.Value, cancellationToken) : null));
+                profile?.DisplayName,
+                profile?.AvatarUrl,
+                profile?.Role,
+                row.PinnedMessageId));
         }
 
         return result;
@@ -336,10 +345,13 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
             AvatarUrl = p.Conversation.AvatarUrl,
             CreatedAt = p.Conversation.CreatedAt,
             LastMessageAt = p.Conversation.LastMessageAt,
+            PinnedMessageId = p.Conversation.PinnedMessageId,
             LastMessageId = p.Conversation.LastMessageId,
             LastMessagePreview = p.Conversation.LastMessagePreview,
-            LastMessageSenderUserId = p.Conversation.LastMessage != null ? p.Conversation.LastMessage.SenderUserId : Guid.Empty,
-            LastMessageSenderName = p.Conversation.LastMessage != null && p.Conversation.LastMessage.SenderUserId != Guid.Empty ? p.Conversation.LastMessage.SenderUser.DisplayName : null,
+            LastMessageSenderUserId = p.Conversation.LastMessage != null ? (p.Conversation.LastMessage.SenderUserId ?? Guid.Empty) : Guid.Empty,
+            LastMessageSenderName = p.Conversation.LastMessage != null && p.Conversation.LastMessage.SenderUserId != null && p.Conversation.LastMessage.SenderUserId != Guid.Empty
+                ? p.Conversation.LastMessage.SenderUser!.DisplayName
+                : null,
             LastMessageType = p.Conversation.LastMessage != null ? p.Conversation.LastMessage.MessageType : ChatMessageType.TEXT,
             LastMessageCreatedAt = p.Conversation.LastMessage != null ? p.Conversation.LastMessage.CreatedAt : null,
             ParticipantsCount = p.Conversation.Participants.Count(other => other.LeftAt == null),
@@ -349,33 +361,19 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
         });
     }
 
-    public async Task<int> GetTotalUnreadCountAsync(Guid userId, CancellationToken cancellationToken)
-    {
-        var rows = await dbContext.ConversationParticipants.AsNoTracking()
-            .Where(p => p.UserId == userId && p.LeftAt == null && p.RequestStatus != ConversationRequestStatus.DECLINED)
-            .Select(p => new { p.ConversationId, p.LastReadAt })
-            .ToListAsync(cancellationToken);
-        if (rows.Count == 0) return 0;
-
-        var conversationIds = rows.Select(r => r.ConversationId).ToList();
-        var messages = await dbContext.ChatMessages.AsNoTracking()
-            .Where(m => conversationIds.Contains(m.ConversationId)
-                && !m.IsDeleted
-                && CountableMessageTypes.Contains(m.MessageType)
-                && m.SenderUserId != userId)
-            .Select(m => new { m.ConversationId, m.CreatedAt })
-            .ToListAsync(cancellationToken);
-
-        var lastReadByConversation = rows.ToDictionary(r => r.ConversationId, r => r.LastReadAt);
-        var total = 0;
-        foreach (var group in messages.GroupBy(m => m.ConversationId))
-        {
-            lastReadByConversation.TryGetValue(group.Key, out var lastReadAt);
-            total += group.Count(m => lastReadAt == null || m.CreatedAt > lastReadAt);
-        }
-
-        return total;
-    }
+    public Task<int> GetTotalUnreadCountAsync(Guid userId, CancellationToken cancellationToken) =>
+        dbContext.ConversationParticipants.AsNoTracking()
+            .Where(p => p.UserId == userId
+                && p.LeftAt == null
+                && p.RequestStatus == ConversationRequestStatus.ACCEPTED
+                && !p.IsMuted)
+            .SelectMany(p => dbContext.ChatMessages
+                .Where(m => m.ConversationId == p.ConversationId
+                    && !m.IsDeleted
+                    && CountableMessageTypes.Contains(m.MessageType)
+                    && m.SenderUserId != userId
+                    && (p.LastReadAt == null || m.CreatedAt > p.LastReadAt)))
+            .CountAsync(cancellationToken);
 
     // ---------- Tin nhắn ----------
 
@@ -392,17 +390,36 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
             .Select(MessageRowProjection)
             .FirstOrDefaultAsync(cancellationToken);
 
-    public async Task<IReadOnlyList<ChatMessageRow>> ListMessagesAsync(Guid conversationId, DateTimeOffset? beforeCreatedAt, int limit, CancellationToken cancellationToken)
+    public Task<ChatMessageRow?> FindMessageByClientIdAsync(Guid conversationId, Guid senderUserId, string clientMessageId, CancellationToken cancellationToken) =>
+        dbContext.ChatMessages.AsNoTracking()
+            .Where(m => m.ConversationId == conversationId && m.SenderUserId == senderUserId && m.ClientMessageId == clientMessageId)
+            .Select(MessageRowProjection)
+            .FirstOrDefaultAsync(cancellationToken);
+
+    public Task<IReadOnlyList<ChatMessageRow>> ListMessagesAsync(Guid conversationId, DateTimeOffset? beforeCreatedAt, int limit, CancellationToken cancellationToken) =>
+        ListMessagesAsync(conversationId, beforeCreatedAt, null, limit, cancellationToken);
+
+    public async Task<IReadOnlyList<ChatMessageRow>> ListMessagesAsync(Guid conversationId, DateTimeOffset? beforeCreatedAt, Guid? beforeId, int limit, CancellationToken cancellationToken)
     {
         var query = dbContext.ChatMessages.AsNoTracking()
             .Where(m => m.ConversationId == conversationId);
         if (beforeCreatedAt.HasValue)
         {
-            query = query.Where(m => m.CreatedAt < beforeCreatedAt.Value);
+            if (beforeId.HasValue)
+            {
+                var anchorAt = beforeCreatedAt.Value;
+                var anchorId = beforeId.Value;
+                query = query.Where(m => m.CreatedAt < anchorAt || (m.CreatedAt == anchorAt && m.Id.CompareTo(anchorId) < 0));
+            }
+            else
+            {
+                query = query.Where(m => m.CreatedAt < beforeCreatedAt.Value);
+            }
         }
 
         var rows = await query
             .OrderByDescending(m => m.CreatedAt)
+            .ThenByDescending(m => m.Id)
             .Take(limit)
             .Select(MessageRowProjection)
             .ToListAsync(cancellationToken);
@@ -410,14 +427,26 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
         return rows.AsEnumerable().Reverse().ToList();
     }
 
+    public async Task<IReadOnlyList<ChatMessageRow>> SearchConversationMessagesAsync(Guid conversationId, string query, int limit, CancellationToken cancellationToken)
+    {
+        var term = query.Trim();
+        return await dbContext.ChatMessages.AsNoTracking()
+            .Where(m => m.ConversationId == conversationId && !m.IsDeleted && m.Content.Contains(term))
+            .OrderByDescending(m => m.CreatedAt)
+            .ThenByDescending(m => m.Id)
+            .Take(limit)
+            .Select(MessageRowProjection)
+            .ToListAsync(cancellationToken);
+    }
+
     /// <summary>Projection tin nhắn kèm avatar người gửi (correlated subquery qua 3 bảng profile).</summary>
     private Expression<Func<ChatMessage, ChatMessageRow>> MessageRowProjection =>
         m => new ChatMessageRow(
             m.Id,
             m.ConversationId,
-            m.SenderUserId,
-            m.SenderUserId == Guid.Empty ? "Hệ thống" : m.SenderUser.DisplayName,
-            m.SenderUserId == Guid.Empty
+            m.SenderUserId ?? Guid.Empty,
+            m.SenderUserId == null || m.SenderUserId == Guid.Empty ? "Hệ thống" : m.SenderUser!.DisplayName,
+            m.SenderUserId == null || m.SenderUserId == Guid.Empty
                 ? null
                 : (dbContext.StudentProfiles.Where(s => s.UserId == m.SenderUserId).Select(s => s.AvatarUrl).FirstOrDefault()
                     ?? dbContext.LecturerProfiles.Where(l => l.UserId == m.SenderUserId).Select(l => l.AvatarUrl).FirstOrDefault()
@@ -427,11 +456,12 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
             m.MetadataJson,
             m.ReplyToMessageId,
             m.ReplyTo != null ? m.ReplyTo.Content : null,
-            m.ReplyTo != null && m.ReplyTo.SenderUserId != Guid.Empty ? m.ReplyTo.SenderUser.DisplayName : "Hệ thống",
+            m.ReplyTo != null && m.ReplyTo.SenderUserId != null && m.ReplyTo.SenderUserId != Guid.Empty ? m.ReplyTo.SenderUser!.DisplayName : "Hệ thống",
             m.IsEdited,
             m.EditedAt,
             m.IsDeleted,
-            m.CreatedAt);
+            m.CreatedAt,
+            m.ClientMessageId);
 
     public async Task<IReadOnlyList<ChatMessageReactionRow>> GetReactionsForMessagesAsync(IReadOnlyCollection<Guid> messageIds, CancellationToken cancellationToken)
     {
@@ -555,7 +585,7 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
             .Where(c => c.Type == ConversationType.DIRECT
                 && c.CreatedByUserId == userId
                 && c.CreatedAt >= dayStartUtc
-                && c.Participants.Any(p => p.UserId != userId && p.RequestStatus == ConversationRequestStatus.PENDING_REQUEST))
+                && c.IsStrangerRequest)
             .CountAsync(cancellationToken);
 
     public async Task<IReadOnlyList<ChatDirectoryRow>> SearchDirectoryAsync(Guid userId, string? query, int limit, CancellationToken cancellationToken)
@@ -563,7 +593,10 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
         IQueryable<User> usersQuery = dbContext.Users.AsNoTracking()
             .Where(u => u.Id != userId
                 && u.IsActive
-                && u.UserRoles.Any(r => r.Role.Name != RoleNames.Admin && r.Role.Name != RoleNames.SuperAdmin));
+                && !u.UserRoles.Any(r => r.Role.Name == RoleNames.Admin || r.Role.Name == RoleNames.SuperAdmin)
+                && !dbContext.UserBlocks.Any(b =>
+                    (b.BlockerUserId == userId && b.BlockedUserId == u.Id)
+                    || (b.BlockerUserId == u.Id && b.BlockedUserId == userId)));
         if (!string.IsNullOrWhiteSpace(query))
         {
             var term = query.Trim();
@@ -671,6 +704,26 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
     public Task<bool> HasOpenReportAsync(Guid messageId, Guid reporterUserId, CancellationToken cancellationToken) =>
         dbContext.ChatReports.AsNoTracking()
             .AnyAsync(r => r.MessageId == messageId && r.ReporterUserId == reporterUserId && r.Status == ChatReportStatus.OPEN, cancellationToken);
+
+    public Task<int> CountOpenReportsByUserAsync(Guid reporterUserId, CancellationToken cancellationToken) =>
+        dbContext.ChatReports.AsNoTracking()
+            .CountAsync(r => r.ReporterUserId == reporterUserId && r.Status == ChatReportStatus.OPEN, cancellationToken);
+
+    public async Task<IReadOnlyCollection<Guid>> ListPeerUserIdsForPresenceAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var myConversationIds = dbContext.ConversationParticipants.AsNoTracking()
+            .Where(p => p.UserId == userId && p.LeftAt == null && p.RequestStatus != ConversationRequestStatus.DECLINED)
+            .Select(p => p.ConversationId);
+
+        return await dbContext.ConversationParticipants.AsNoTracking()
+            .Where(p => myConversationIds.Contains(p.ConversationId)
+                && p.UserId != userId
+                && p.LeftAt == null
+                && p.RequestStatus != ConversationRequestStatus.DECLINED)
+            .Select(p => p.UserId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+    }
 
     public async Task<bool> HasProjectAccessAsync(Guid userId, Guid projectId, CancellationToken cancellationToken)
     {
@@ -817,9 +870,9 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
                 Message = r.Message == null ? null : new ChatMessageRow(
                     r.Message.Id,
                     r.Message.ConversationId,
-                    r.Message.SenderUserId,
-                    r.Message.SenderUserId == Guid.Empty ? "Hệ thống" : r.Message.SenderUser.DisplayName,
-                    r.Message.SenderUserId == Guid.Empty
+                    r.Message.SenderUserId ?? Guid.Empty,
+                    r.Message.SenderUserId == null || r.Message.SenderUserId == Guid.Empty ? "Hệ thống" : r.Message.SenderUser!.DisplayName,
+                    r.Message.SenderUserId == null || r.Message.SenderUserId == Guid.Empty
                         ? null
                         : (dbContext.StudentProfiles.Where(s => s.UserId == r.Message.SenderUserId).Select(s => s.AvatarUrl).FirstOrDefault()
                             ?? dbContext.LecturerProfiles.Where(l => l.UserId == r.Message.SenderUserId).Select(l => l.AvatarUrl).FirstOrDefault()
@@ -829,11 +882,12 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
                     r.Message.MetadataJson,
                     r.Message.ReplyToMessageId,
                     r.Message.ReplyTo != null ? r.Message.ReplyTo.Content : null,
-                    r.Message.ReplyTo != null && r.Message.ReplyTo.SenderUserId != Guid.Empty ? r.Message.ReplyTo.SenderUser.DisplayName : "Hệ thống",
+                    r.Message.ReplyTo != null && r.Message.ReplyTo.SenderUserId != null && r.Message.ReplyTo.SenderUserId != Guid.Empty ? r.Message.ReplyTo.SenderUser!.DisplayName : "Hệ thống",
                     r.Message.IsEdited,
                     r.Message.EditedAt,
                     r.Message.IsDeleted,
-                    r.Message.CreatedAt),
+                    r.Message.CreatedAt,
+                    r.Message.ClientMessageId),
             })
             .ToListAsync(cancellationToken);
 
@@ -896,24 +950,55 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
 
     // ---------- Helpers: role/avatar resolution ----------
 
-    private async Task<string?> ResolveProfileAvatarAsync(Guid userId, CancellationToken cancellationToken)
+    private async Task<Dictionary<Guid, UserProfileSummary>> LoadUserProfileSummaryMapAsync(IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken)
     {
-        var studentAvatar = await dbContext.StudentProfiles.AsNoTracking()
-            .Where(s => s.UserId == userId)
-            .Select(s => s.AvatarUrl)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (!string.IsNullOrWhiteSpace(studentAvatar)) return studentAvatar;
+        if (userIds.Count == 0) return [];
 
-        var lecturerAvatar = await dbContext.LecturerProfiles.AsNoTracking()
-            .Where(l => l.UserId == userId)
-            .Select(l => l.AvatarUrl)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (!string.IsNullOrWhiteSpace(lecturerAvatar)) return lecturerAvatar;
+        var users = await dbContext.Users.AsNoTracking()
+            .Where(u => userIds.Contains(u.Id))
+            .Select(u => new { u.Id, u.DisplayName })
+            .ToListAsync(cancellationToken);
 
-        return await dbContext.CompanyMembers.AsNoTracking()
-            .Where(m => m.UserId == userId)
-            .Select(m => m.Company.LogoUrl)
-            .FirstOrDefaultAsync(cancellationToken);
+        var studentAvatars = await dbContext.StudentProfiles.AsNoTracking()
+            .Where(s => userIds.Contains(s.UserId))
+            .Select(s => new { s.UserId, s.AvatarUrl })
+            .ToListAsync(cancellationToken);
+        var studentMap = studentAvatars.GroupBy(s => s.UserId).ToDictionary(g => g.Key, g => g.First().AvatarUrl);
+
+        var lecturerAvatars = await dbContext.LecturerProfiles.AsNoTracking()
+            .Where(l => userIds.Contains(l.UserId))
+            .Select(l => new { l.UserId, l.AvatarUrl })
+            .ToListAsync(cancellationToken);
+        var lecturerMap = lecturerAvatars.GroupBy(l => l.UserId).ToDictionary(g => g.Key, g => g.First().AvatarUrl);
+
+        var companyAvatars = await dbContext.CompanyMembers.AsNoTracking()
+            .Where(m => userIds.Contains(m.UserId))
+            .Select(m => new { m.UserId, m.Company.LogoUrl })
+            .ToListAsync(cancellationToken);
+        var companyMap = companyAvatars.GroupBy(c => c.UserId).ToDictionary(g => g.Key, g => g.First().LogoUrl);
+
+        var map = new Dictionary<Guid, UserProfileSummary>(users.Count);
+        foreach (var u in users)
+        {
+            if (studentMap.TryGetValue(u.Id, out var studentAvatar))
+            {
+                map[u.Id] = new UserProfileSummary(u.DisplayName, studentAvatar, RoleNames.Student);
+            }
+            else if (lecturerMap.TryGetValue(u.Id, out var lecturerAvatar))
+            {
+                map[u.Id] = new UserProfileSummary(u.DisplayName, lecturerAvatar, RoleNames.Lecturer);
+            }
+            else if (companyMap.TryGetValue(u.Id, out var companyAvatar))
+            {
+                map[u.Id] = new UserProfileSummary(u.DisplayName, companyAvatar, RoleNames.Company);
+            }
+            else
+            {
+                map[u.Id] = new UserProfileSummary(u.DisplayName, null, RoleNames.Student);
+            }
+        }
+
+        return map;
     }
 
     public async Task<string> ResolveProfileRoleAsync(Guid userId, CancellationToken cancellationToken)
@@ -924,13 +1009,9 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
         return RoleNames.Student;
     }
 
-    private async Task<string?> GetUserDisplayNameAsync(Guid userId, CancellationToken cancellationToken) =>
-        await dbContext.Users.AsNoTracking()
-            .Where(u => u.Id == userId)
-            .Select(u => u.DisplayName)
-            .FirstOrDefaultAsync(cancellationToken);
-
     // ---------- Projection types ----------
+
+    private sealed record UserProfileSummary(string DisplayName, string? AvatarUrl, string Role);
 
     private sealed class InboxRow
     {
@@ -942,6 +1023,7 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
         public string? AvatarUrl { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
         public DateTimeOffset? LastMessageAt { get; set; }
+        public Guid? PinnedMessageId { get; set; }
         public Guid? LastMessageId { get; set; }
         public string? LastMessagePreview { get; set; }
         public Guid LastMessageSenderUserId { get; set; }

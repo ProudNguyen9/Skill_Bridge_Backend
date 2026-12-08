@@ -1,6 +1,7 @@
 using System.Text.Json;
 using DNTU.SkillBridge.Application.Chat.Repositories;
 using DNTU.SkillBridge.Application.Common;
+using DNTU.SkillBridge.Application.Common.Security;
 using DNTU.SkillBridge.Application.Files;
 using DNTU.SkillBridge.Application.Notifications;
 using DNTU.SkillBridge.Domain.Chat;
@@ -17,7 +18,8 @@ public sealed class ChatService(
     IChatRealtimeNotifier realtimeNotifier,
     IChatPresenceTracker presenceTracker,
     IFileStorage fileStorage,
-    INotificationWriter? notificationWriter = null) : IChatService
+    INotificationWriter? notificationWriter = null,
+    ISignedMediaUrlService? signedMediaUrlService = null) : IChatService
 {
     public const long MaxAttachmentBytes = 15 * 1024 * 1024;
     public const int MaxNewMessageRequestsPerDay = 10;
@@ -77,6 +79,17 @@ public sealed class ChatService(
             // Conversation.LastMessageId -> ChatMessage.ConversationId.
             await chatRepository.SaveAsync(cancellationToken);
         }
+        else
+        {
+            var otherParticipant = conversation.Participants.FirstOrDefault(p => p.UserId == targetUserId);
+            if (otherParticipant is not null
+                && otherParticipant.RequestStatus == ConversationRequestStatus.DECLINED
+                && await chatRepository.HasDirectRelationshipAsync(userId, targetUserId, cancellationToken))
+            {
+                otherParticipant.AcceptRequest();
+                await chatRepository.SaveAsync(cancellationToken);
+            }
+        }
 
         ChatMessageResponse? contextCardMessage = null;
         if (request.ContextCard is not null && isNew)
@@ -88,7 +101,7 @@ public sealed class ChatService(
                 entityId = card.EntityId,
                 title = card.Title,
                 subtitle = card.Subtitle,
-                linkUrl = card.LinkUrl,
+                linkUrl = SanitizeSafeRelativeUrl(card.LinkUrl),
                 extra = card.Extra,
             });
             var cardContent = $"Đã chia sẻ thẻ ngữ cảnh: {card.Title}";
@@ -156,7 +169,7 @@ public sealed class ChatService(
         var membership = await chatRepository.GetProjectConversationMembersAsync(projectId, cancellationToken)
             ?? new ProjectConversationMembers([], [], []);
 
-        await SyncProjectParticipantsAsync(conversation, membership, cancellationToken);
+        var newlyAdded = await SyncProjectParticipantsAsync(conversation, membership, cancellationToken);
 
         if (isNew)
         {
@@ -164,6 +177,15 @@ public sealed class ChatService(
         }
 
         await chatRepository.SaveAsync(cancellationToken);
+
+        if (!isNew && newlyAdded.Count > 0)
+        {
+            var systemMessage = ChatMessage.SystemMessage(conversation.Id, "Thành viên mới đã được đồng bộ vào nhóm dự án.");
+            await chatRepository.AddMessageAsync(systemMessage, cancellationToken);
+            conversation.TouchLastMessage(systemMessage.Id, systemMessage.BuildPreview(), DateTimeOffset.UtcNow);
+            await chatRepository.SaveAsync(cancellationToken);
+        }
+
         await BroadcastConversationUpsertAsync(conversation, cancellationToken);
 
         var row = await chatRepository.GetConversationRowAsync(conversation.Id, userId, cancellationToken);
@@ -242,14 +264,16 @@ public sealed class ChatService(
 
         limit = Math.Clamp(limit, 1, 100);
         DateTimeOffset? before = null;
+        Guid? beforeId = null;
         if (beforeMessageId.HasValue)
         {
             var anchor = await chatRepository.GetMessageAsync(beforeMessageId.Value, cancellationToken);
             if (anchor is null || anchor.ConversationId != conversationId) return null;
             before = anchor.CreatedAt;
+            beforeId = anchor.Id;
         }
 
-        var rows = await chatRepository.ListMessagesAsync(conversationId, before, limit, cancellationToken);
+        var rows = await chatRepository.ListMessagesAsync(conversationId, before, beforeId, limit, cancellationToken);
         var reactions = await chatRepository.GetReactionsForMessagesAsync(rows.Select(r => r.Id).ToList(), cancellationToken);
         var reactionMap = reactions
             .GroupBy(r => r.MessageId)
@@ -283,6 +307,16 @@ public sealed class ChatService(
             return (ChatOutcome.Forbidden, null, "Bạn đã rời khỏi hội thoại này.");
         }
 
+        if (!string.IsNullOrWhiteSpace(request.ClientMessageId))
+        {
+            var existingRow = await chatRepository.FindMessageByClientIdAsync(conversationId, userId, request.ClientMessageId.Trim(), cancellationToken);
+            if (existingRow is not null)
+            {
+                var existingReactions = await chatRepository.GetReactionsForMessagesAsync([existingRow.Id], cancellationToken);
+                return (ChatOutcome.Success, MapMessageRow(existingRow, existingReactions.Select(r => new ChatMessageReactionSummary(r.Emoji, r.Count, r.UserIds)).ToList()), null);
+            }
+        }
+
         if (participant.RequestStatus == ConversationRequestStatus.PENDING_REQUEST)
         {
             return (ChatOutcome.NotAccepted, null, "Bạn chưa chấp nhận hội thoại này.");
@@ -293,21 +327,32 @@ public sealed class ChatService(
             return (ChatOutcome.NotAccepted, null, "Bạn đã từ chối hội thoại này.");
         }
 
-        var senderState = await chatRepository.GetUserChatStateAsync(userId, cancellationToken);
-        if (senderState.HasValue && senderState.Value.ChatBanReason is not null
-            && (senderState.Value.ChatBannedUntil is null || senderState.Value.ChatBannedUntil.Value > DateTimeOffset.UtcNow))
+        var banReason = await GetChatBanReasonAsync(userId, cancellationToken);
+        if (banReason is not null)
         {
-            return (ChatOutcome.ChatBanned, null, $"Quyền nhắn tin của bạn đang bị tạm khóa. {senderState.Value.ChatBanReason}".Trim());
+            return (ChatOutcome.ChatBanned, null, banReason);
         }
 
         if (conversation.Type == ConversationType.DIRECT)
         {
-            var otherUserIds = conversation.Participants.Select(p => p.UserId).Where(id => id != userId).ToList();
-            foreach (var other in otherUserIds)
+            var others = conversation.Participants.Where(p => p.UserId != userId).ToList();
+            foreach (var other in others)
             {
-                if (await chatRepository.IsBlockedBetweenAsync(userId, other, cancellationToken))
+                if (await chatRepository.IsBlockedBetweenAsync(userId, other.UserId, cancellationToken))
                 {
                     return (ChatOutcome.BlockedByParticipant, null, "Không thể gửi tin nhắn vì hội thoại đã bị chặn.");
+                }
+
+                if (other.RequestStatus == ConversationRequestStatus.DECLINED)
+                {
+                    if (await chatRepository.HasDirectRelationshipAsync(userId, other.UserId, cancellationToken))
+                    {
+                        other.AcceptRequest();
+                    }
+                    else
+                    {
+                        return (ChatOutcome.Forbidden, null, "Người dùng này đã từ chối tin nhắn chờ từ bạn.");
+                    }
                 }
             }
         }
@@ -354,19 +399,27 @@ public sealed class ChatService(
         var response = await MapMessageAsync(message.Id, cancellationToken);
         var unreadCounts = await chatRepository.GetUnreadCountsForConversationAsync(conversationId, cancellationToken);
         var deliveries = conversation.Participants
-            .Where(p => p.UserId != userId && p.LeftAt is null)
+            .Where(p => p.UserId != userId && p.LeftAt is null && p.RequestStatus != ConversationRequestStatus.DECLINED)
             .Select(p => new ChatMessageDelivery(p.UserId, unreadCounts.TryGetValue(p.UserId, out var count) ? count : 0))
             .ToList();
 
         await realtimeNotifier.NotifyMessageReceivedAsync(response!, deliveries, cancellationToken);
+        await BroadcastConversationUpsertAsync(conversation, cancellationToken);
         return (ChatOutcome.Success, response, null);
     }
 
     public async Task<(ChatOutcome, ChatMessageResponse?, string?)> EditMessageAsync(Guid userId, Guid messageId, string content, CancellationToken cancellationToken)
     {
+        var banReason = await GetChatBanReasonAsync(userId, cancellationToken);
+        if (banReason is not null) return (ChatOutcome.Forbidden, null, banReason);
+
         var message = await chatRepository.GetMessageAsync(messageId, cancellationToken);
         if (message is null) return (ChatOutcome.MessageNotFound, null, "Không tìm thấy tin nhắn.");
         if (message.SenderUserId != userId) return (ChatOutcome.Forbidden, null, "Chỉ người gửi mới được chỉnh sửa tin nhắn.");
+        if (await IsConversationBlockedAsync(message.Conversation, userId, cancellationToken))
+        {
+            return (ChatOutcome.Forbidden, null, "Không thể chỉnh sửa tin nhắn vì hội thoại đã bị chặn.");
+        }
 
         var now = DateTimeOffset.UtcNow;
         if (!message.CanEdit(userId, now))
@@ -403,6 +456,10 @@ public sealed class ChatService(
         {
             message.Conversation.TouchLastMessage(message.Id, "Tin nhắn đã được thu hồi", message.CreatedAt);
         }
+        if (message.Conversation.PinnedMessageId == message.Id)
+        {
+            message.Conversation.PinMessage(null);
+        }
         await chatRepository.SaveAsync(cancellationToken);
 
         var participantIds = await GetActiveParticipantIdsAsync(message.ConversationId, cancellationToken);
@@ -417,12 +474,20 @@ public sealed class ChatService(
             return (ChatOutcome.InvalidOperation, null, "Biểu cảm không hợp lệ.");
         }
 
+        var banReason = await GetChatBanReasonAsync(userId, cancellationToken);
+        if (banReason is not null) return (ChatOutcome.Forbidden, null, banReason);
+
         var message = await chatRepository.GetMessageAsync(messageId, cancellationToken);
         if (message is null) return (ChatOutcome.MessageNotFound, null, "Không tìm thấy tin nhắn.");
 
         if (!await chatRepository.IsAcceptedParticipantAsync(message.ConversationId, userId, cancellationToken))
         {
             return (ChatOutcome.Forbidden, null, "Bạn không phải thành viên của hội thoại này.");
+        }
+
+        if (await IsConversationBlockedAsync(message.Conversation, userId, cancellationToken))
+        {
+            return (ChatOutcome.Forbidden, null, "Không thể thả biểu cảm vì hội thoại đã bị chặn.");
         }
 
         var existing = message.Reactions.FirstOrDefault(r => r.UserId == userId && r.Emoji == emoji);
@@ -497,9 +562,24 @@ public sealed class ChatService(
         var participant = conversation.Participants.FirstOrDefault(p => p.UserId == userId);
         if (participant is null) return ChatOutcome.Forbidden;
 
+        if (participant.RequestStatus == ConversationRequestStatus.ACCEPTED)
+        {
+            return ChatOutcome.Success;
+        }
+
+        if (conversation.CreatedByUserId == userId || participant.RequestStatus != ConversationRequestStatus.PENDING_REQUEST)
+        {
+            return ChatOutcome.Forbidden;
+        }
+
         if (!participant.AcceptRequest())
         {
             return ChatOutcome.Success;
+        }
+
+        if (notificationWriter is not null)
+        {
+            await notificationWriter.MarkChatNotificationsReadAsync(userId, conversationId.ToString(), cancellationToken);
         }
 
         await chatRepository.SaveAsync(cancellationToken);
@@ -529,13 +609,79 @@ public sealed class ChatService(
         var participant = conversation.Participants.FirstOrDefault(p => p.UserId == userId);
         if (participant is null) return ChatOutcome.Forbidden;
 
+        if (conversation.CreatedByUserId == userId || participant.RequestStatus != ConversationRequestStatus.PENDING_REQUEST)
+        {
+            return ChatOutcome.Forbidden;
+        }
+
         participant.DeclineRequest();
+        if (notificationWriter is not null)
+        {
+            await notificationWriter.MarkChatNotificationsReadAsync(userId, conversationId.ToString(), cancellationToken);
+        }
         await chatRepository.SaveAsync(cancellationToken);
         return ChatOutcome.Success;
     }
 
+    public async Task<IReadOnlyList<ChatMessageResponse>> SearchMessagesAsync(Guid userId, Guid conversationId, string query, int limit, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(query) || !await chatRepository.IsParticipantAsync(conversationId, userId, cancellationToken))
+        {
+            return [];
+        }
+
+        var normalizedLimit = Math.Clamp(limit, 1, 50);
+        var rows = await chatRepository.SearchConversationMessagesAsync(conversationId, query, normalizedLimit, cancellationToken);
+        var reactions = await chatRepository.GetReactionsForMessagesAsync(rows.Select(r => r.Id).ToList(), cancellationToken);
+        var reactionMap = reactions
+            .GroupBy(r => r.MessageId)
+            .ToDictionary(g => g.Key, g => (IReadOnlyCollection<ChatMessageReactionSummary>)g
+                .Select(r => new ChatMessageReactionSummary(r.Emoji, r.Count, r.UserIds))
+                .ToList());
+        return rows.Select(row => MapMessageRow(row, reactionMap.TryGetValue(row.Id, out var r) ? r : [])).ToList();
+    }
+
+    public async Task<(ChatOutcome, ChatConversationResponse?, string?)> PinMessageAsync(Guid userId, Guid conversationId, Guid? messageId, CancellationToken cancellationToken)
+    {
+        var conversation = await chatRepository.GetConversationAsync(conversationId, cancellationToken);
+        if (conversation is null) return (ChatOutcome.ConversationNotFound, null, "Không tìm thấy hội thoại.");
+
+        var participant = conversation.Participants.FirstOrDefault(p => p.UserId == userId && p.LeftAt is null && p.RequestStatus == ConversationRequestStatus.ACCEPTED);
+        if (participant is null) return (ChatOutcome.Forbidden, null, "Bạn không phải thành viên của hội thoại này.");
+
+        var banReason = await GetChatBanReasonAsync(userId, cancellationToken);
+        if (banReason is not null) return (ChatOutcome.Forbidden, null, banReason);
+
+        if (await IsConversationBlockedAsync(conversation, userId, cancellationToken))
+        {
+            return (ChatOutcome.Forbidden, null, "Không thể thao tác vì hội thoại đã bị chặn.");
+        }
+
+        if (messageId.HasValue)
+        {
+            var msg = await chatRepository.GetMessageAsync(messageId.Value, cancellationToken);
+            if (msg is null || msg.ConversationId != conversationId || msg.IsDeleted)
+            {
+                return (ChatOutcome.MessageNotFound, null, "Không tìm thấy tin nhắn hợp lệ để ghim.");
+            }
+        }
+
+        conversation.PinMessage(messageId);
+        await chatRepository.SaveAsync(cancellationToken);
+        await BroadcastConversationUpsertAsync(conversation, cancellationToken);
+
+        var row = await chatRepository.GetConversationRowAsync(conversationId, userId, cancellationToken);
+        return (ChatOutcome.Success, row is null ? null : MapConversationRow(row, presenceTracker), null);
+    }
+
     public async Task<(ChatOutcome, ChatAttachmentUploadUrlResponse?, string?)> CreateAttachmentUploadUrlAsync(Guid userId, ChatAttachmentUploadUrlRequest request, CancellationToken cancellationToken)
     {
+        var banReason = await GetChatBanReasonAsync(userId, cancellationToken);
+        if (banReason is not null)
+        {
+            return (ChatOutcome.ChatBanned, null, banReason);
+        }
+
         if (string.IsNullOrWhiteSpace(request.FileName) || request.FileName.Contains('/') || request.FileName.Contains('\\'))
         {
             return (ChatOutcome.InvalidAttachment, null, "Tên tệp không hợp lệ.");
@@ -560,15 +706,31 @@ public sealed class ChatService(
         }
 
         var storageKey = $"chat/{DateTimeOffset.UtcNow:yyyy/MM}/{Guid.CreateVersion7():N}{extension}";
-        var uploadUrl = await fileStorage.CreateUploadUrlAsync(storageKey, request.ContentType, TimeSpan.FromMinutes(15), cancellationToken);
-        var viewUrl = $"/api/v1/files/view?key={Uri.EscapeDataString(storageKey)}";
-        return (ChatOutcome.Success, new ChatAttachmentUploadUrlResponse(uploadUrl.ToString(), storageKey, viewUrl, "PUT"), null);
+        var uploadUri = await fileStorage.CreateUploadUrlAsync(storageKey, request.ContentType, TimeSpan.FromMinutes(15), cancellationToken);
+        var uploadUrl = uploadUri.AbsolutePath.StartsWith("/uploads/", StringComparison.OrdinalIgnoreCase) && signedMediaUrlService is not null
+            ? signedMediaUrlService.CreateSignedUploadUrl(
+                "/api/v1/chat/attachments/upload",
+                SignedMediaUrlHelper.PurposeChatUpload,
+                storageKey,
+                TimeSpan.FromMinutes(15),
+                userId)
+            : uploadUri.ToString();
+        var viewUrl = SignChatAttachmentViewUrl(storageKey);
+        return (ChatOutcome.Success, new ChatAttachmentUploadUrlResponse(uploadUrl, storageKey, viewUrl, "PUT"), null);
     }
 
     public async Task<(ChatReportOutcome, string?)> ReportMessageAsync(Guid userId, ReportMessageRequest request, CancellationToken cancellationToken)
     {
         var message = await chatRepository.GetMessageAsync(request.MessageId, cancellationToken);
-        if (message is null) return (ChatReportOutcome.MessageNotFound, "Không tìm thấy tin nhắn cần báo cáo.");
+        if (message is null || message.IsDeleted || message.MessageType == ChatMessageType.SYSTEM || !message.SenderUserId.HasValue)
+        {
+            return (ChatReportOutcome.MessageNotFound, "Không tìm thấy tin nhắn hợp lệ cần báo cáo.");
+        }
+
+        if (message.SenderUserId.Value == userId)
+        {
+            return (ChatReportOutcome.MessageNotFound, "Không thể tự báo cáo tin nhắn của chính mình.");
+        }
 
         if (!await chatRepository.IsParticipantAsync(message.ConversationId, userId, cancellationToken))
         {
@@ -584,6 +746,12 @@ public sealed class ChatService(
         if (hasOpenReport)
         {
             return (ChatReportOutcome.AlreadyReported, "Bạn đã báo cáo tin nhắn này rồi.");
+        }
+
+        var openReportsCount = await chatRepository.CountOpenReportsByUserAsync(userId, cancellationToken);
+        if (openReportsCount >= 15)
+        {
+            return (ChatReportOutcome.MessageNotFound, "Bạn đang có quá nhiều báo cáo chờ xử lý.");
         }
 
         await chatRepository.AddReportAsync(new ChatReport(message.Id, userId, request.Reason), cancellationToken);
@@ -625,9 +793,10 @@ public sealed class ChatService(
     /// </summary>
     private async Task NotifyRecipientsAsync(Conversation conversation, ChatMessage message, CancellationToken cancellationToken)
     {
-        if (notificationWriter is null || message.MessageType == ChatMessageType.SYSTEM) return;
+        if (notificationWriter is null || message.MessageType == ChatMessageType.SYSTEM || !message.SenderUserId.HasValue) return;
 
-        var sender = await chatRepository.GetUserDisplayAsync(message.SenderUserId, cancellationToken);
+        var senderUserId = message.SenderUserId.Value;
+        var sender = await chatRepository.GetUserDisplayAsync(senderUserId, cancellationToken);
         var senderName = sender?.DisplayName ?? "Ai đó";
         var preview = message.BuildPreview();
         if (preview.Length > 120) preview = preview[..120] + "…";
@@ -636,9 +805,10 @@ public sealed class ChatService(
 
         foreach (var participant in conversation.Participants)
         {
-            if (participant.UserId == message.SenderUserId) continue;
+            if (participant.UserId == senderUserId) continue;
             if (participant.LeftAt is not null) continue;
             if (participant.RequestStatus == ConversationRequestStatus.PENDING_REQUEST) continue;
+            if (participant.RequestStatus == ConversationRequestStatus.DECLINED) continue;
             if (participant.IsMuted) continue;
 
             // URL đích theo portal của NGƯỜI NHẬN để bấm chuông mở đúng hộp thư.
@@ -653,7 +823,7 @@ public sealed class ChatService(
             {
                 conversationId = conversation.Id,
                 messageId = message.Id,
-                senderUserId = message.SenderUserId,
+                senderUserId,
                 senderName,
                 preview,
                 kind = "chat_message",
@@ -666,17 +836,21 @@ public sealed class ChatService(
 
     private async Task BroadcastConversationUpsertAsync(Conversation conversation, CancellationToken cancellationToken)
     {
-        var participantIds = conversation.Participants.Where(p => p.LeftAt is null).Select(p => p.UserId).ToList();
+        var participantIds = conversation.Participants
+            .Where(p => p.LeftAt is null && p.RequestStatus != ConversationRequestStatus.DECLINED)
+            .Select(p => p.UserId)
+            .ToList();
         await realtimeNotifier.NotifyConversationUpsertedAsync(conversation.Id, participantIds, cancellationToken);
     }
 
-    private async Task SyncProjectParticipantsAsync(Conversation conversation, ProjectConversationMembers membership, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<Guid>> SyncProjectParticipantsAsync(Conversation conversation, ProjectConversationMembers membership, CancellationToken cancellationToken)
     {
         var expectedUserIds = membership.CompanyUserIds
             .Concat(membership.LecturerUserIds)
             .Concat(membership.StudentUserIds)
             .ToHashSet();
 
+        var newlyAdded = new List<Guid>();
         // Thêm người mới / cho người từng rời phòng quay lại.
         foreach (var userId in expectedUserIds)
         {
@@ -684,10 +858,12 @@ public sealed class ChatService(
             if (participant is null)
             {
                 await chatRepository.AddParticipantAsync(new ConversationParticipant(conversation.Id, userId, ConversationParticipantRole.MEMBER), cancellationToken);
+                newlyAdded.Add(userId);
             }
             else if (participant.LeftAt is not null)
             {
                 participant.Rejoin();
+                newlyAdded.Add(userId);
             }
         }
 
@@ -696,6 +872,8 @@ public sealed class ChatService(
         {
             participant.Leave();
         }
+
+        return newlyAdded;
     }
 
     private async Task<ChatMessage> CreateTextMessageAsync(Guid conversationId, Guid userId, SendMessageRequest request, CancellationToken cancellationToken)
@@ -706,7 +884,7 @@ public sealed class ChatService(
         }
 
         await ValidateReplyAsync(conversationId, request.ReplyToMessageId, cancellationToken);
-        return new ChatMessage(conversationId, userId, ChatMessageType.TEXT, request.Content.Trim(), null, request.ReplyToMessageId);
+        return new ChatMessage(conversationId, userId, ChatMessageType.TEXT, request.Content.Trim(), null, request.ReplyToMessageId, request.ClientMessageId);
     }
 
     private async Task<ChatMessage> CreateAttachmentMessageAsync(Guid conversationId, Guid userId, ChatMessageType type, SendMessageRequest request, CancellationToken cancellationToken)
@@ -756,7 +934,7 @@ public sealed class ChatService(
             sizeBytes = stored.Length,
             mimeType = string.IsNullOrWhiteSpace(metadata.MimeType) ? stored.DetectedContentType.ToString() : metadata.MimeType,
         });
-        return new ChatMessage(conversationId, userId, type, string.IsNullOrWhiteSpace(request.Content) ? metadata.FileName ?? "Tệp đính kèm" : request.Content.Trim(), normalized, request.ReplyToMessageId);
+        return new ChatMessage(conversationId, userId, type, string.IsNullOrWhiteSpace(request.Content) ? metadata.FileName ?? "Tệp đính kèm" : request.Content.Trim(), normalized, request.ReplyToMessageId, request.ClientMessageId);
     }
 
     private async Task<ChatMessage> CreateContextCardMessageAsync(Guid conversationId, Guid userId, SendMessageRequest request, CancellationToken cancellationToken)
@@ -788,6 +966,13 @@ public sealed class ChatService(
             throw new InvalidOperationException("Loại thẻ ngữ cảnh không được hỗ trợ.");
         }
 
+        string? safeLink = null;
+        if (!string.IsNullOrWhiteSpace(card.LinkUrl))
+        {
+            safeLink = SanitizeSafeRelativeUrl(card.LinkUrl)
+                ?? throw new InvalidOperationException("Đường dẫn thẻ ngữ cảnh không hợp lệ.");
+        }
+
         await ValidateReplyAsync(conversationId, request.ReplyToMessageId, cancellationToken);
         var normalized = JsonSerializer.Serialize(new
         {
@@ -795,10 +980,10 @@ public sealed class ChatService(
             entityId = card.EntityId,
             title = card.Title,
             subtitle = card.Subtitle,
-            linkUrl = card.LinkUrl,
+            linkUrl = safeLink,
             extra = card.Extra,
         });
-        return new ChatMessage(conversationId, userId, ChatMessageType.CONTEXT_CARD, $"Đã chia sẻ thẻ ngữ cảnh: {card.Title}", normalized, request.ReplyToMessageId);
+        return new ChatMessage(conversationId, userId, ChatMessageType.CONTEXT_CARD, $"Đã chia sẻ thẻ ngữ cảnh: {card.Title}", normalized, request.ReplyToMessageId, request.ClientMessageId);
     }
 
     private async Task ValidateReplyAsync(Guid conversationId, Guid? replyToMessageId, CancellationToken cancellationToken)
@@ -819,7 +1004,75 @@ public sealed class ChatService(
         return MapMessageRow(row, reactions.Select(r => new ChatMessageReactionSummary(r.Emoji, r.Count, r.UserIds)).ToList());
     }
 
-    private static ChatMessageResponse MapMessageRow(ChatMessageRow row, IReadOnlyCollection<ChatMessageReactionSummary> reactions) =>
+    private async Task<string?> GetChatBanReasonAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var state = await chatRepository.GetUserChatStateAsync(userId, cancellationToken);
+        if (state.HasValue && state.Value.ChatBanReason is not null
+            && (state.Value.ChatBannedUntil is null || state.Value.ChatBannedUntil.Value > DateTimeOffset.UtcNow))
+        {
+            return $"Quyền nhắn tin của bạn đang bị tạm khóa. {state.Value.ChatBanReason}".Trim();
+        }
+
+        return null;
+    }
+
+    private async Task<bool> IsConversationBlockedAsync(Conversation conversation, Guid userId, CancellationToken cancellationToken)
+    {
+        if (conversation.Type != ConversationType.DIRECT) return false;
+        foreach (var otherId in conversation.Participants.Select(p => p.UserId).Where(id => id != userId))
+        {
+            if (await chatRepository.IsBlockedBetweenAsync(userId, otherId, cancellationToken))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private string SignChatAttachmentViewUrl(string storageKey)
+    {
+        var clean = SignedMediaUrlHelper.NormalizeStorageKey(storageKey);
+        return signedMediaUrlService is not null
+            ? signedMediaUrlService.CreateSignedViewUrl("/api/v1/files/view", SignedMediaUrlHelper.PurposeChatView, clean, TimeSpan.FromHours(24))
+            : $"/api/v1/files/view?key={Uri.EscapeDataString(clean)}";
+    }
+
+    private string? ResolveAttachmentViewUrl(ChatMessageRow row)
+    {
+        if (row.IsDeleted || row.MessageType is not (ChatMessageType.IMAGE or ChatMessageType.FILE) || string.IsNullOrWhiteSpace(row.MetadataJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            var metadata = JsonSerializer.Deserialize<AttachmentMetadata>(row.MetadataJson, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            return string.IsNullOrWhiteSpace(metadata?.StorageKey) ? null : SignChatAttachmentViewUrl(metadata.StorageKey);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? SanitizeSafeRelativeUrl(string? rawUrl)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl)) return null;
+        var trimmed = rawUrl.Trim();
+        if (!trimmed.StartsWith('/')
+            || trimmed.StartsWith("//", StringComparison.Ordinal)
+            || trimmed.Contains("://", StringComparison.Ordinal)
+            || trimmed.Contains('\\', StringComparison.Ordinal)
+            || trimmed.Contains(':', StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return trimmed;
+    }
+
+    private ChatMessageResponse MapMessageRow(ChatMessageRow row, IReadOnlyCollection<ChatMessageReactionSummary> reactions) =>
         new(
             row.Id,
             row.ConversationId,
@@ -836,7 +1089,9 @@ public sealed class ChatService(
             row.EditedAt,
             row.IsDeleted,
             reactions,
-            row.CreatedAt);
+            row.CreatedAt,
+            ResolveAttachmentViewUrl(row),
+            row.ClientMessageId);
 
     private static ChatConversationResponse MapConversationRow(ChatConversationRow row, IChatPresenceTracker presenceTracker) =>
         new(
@@ -860,7 +1115,8 @@ public sealed class ChatService(
             row.RequestStatus?.ToString(),
             row.ParticipantsCount,
             row.CreatedAt,
-            row.LastMessageAt);
+            row.LastMessageAt,
+            row.PinnedMessageId);
 
     private static ConversationInboxTab ParseTab(string? tab) => tab?.ToUpperInvariant() switch
     {

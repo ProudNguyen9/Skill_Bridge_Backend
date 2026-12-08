@@ -132,6 +132,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<AiChatMessage> AiChatMessages => Set<AiChatMessage>();
     public DbSet<AiPendingAction> AiPendingActions => Set<AiPendingAction>();
     public DbSet<AiUsageAndActionLog> AiUsageAndActionLogs => Set<AiUsageAndActionLog>();
+    public DbSet<AiAgentRun> AiAgentRuns => Set<AiAgentRun>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

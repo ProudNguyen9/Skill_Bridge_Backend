@@ -26,6 +26,7 @@ public sealed class ConversationConfiguration : IEntityTypeConfiguration<Convers
 
         builder.HasOne(entity => entity.Project).WithMany().HasForeignKey(entity => entity.ProjectId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(entity => entity.LastMessage).WithMany().HasForeignKey(entity => entity.LastMessageId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<ChatMessage>().WithMany().HasForeignKey(entity => entity.PinnedMessageId).OnDelete(DeleteBehavior.NoAction);
         builder.HasOne<User>().WithMany().HasForeignKey(entity => entity.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
         builder.HasMany(entity => entity.Messages).WithOne(entity => entity.Conversation).HasForeignKey(entity => entity.ConversationId).OnDelete(DeleteBehavior.Cascade);
     }
@@ -53,15 +54,20 @@ public sealed class ChatMessageConfiguration : IEntityTypeConfiguration<ChatMess
     {
         builder.ToTable("chat_messages");
         builder.HasKey(entity => entity.Id);
+        builder.Property(entity => entity.SenderUserId).IsRequired(false);
+        builder.Property(entity => entity.ClientMessageId).HasMaxLength(64);
         builder.Property(entity => entity.MessageType).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.Property(entity => entity.Content).HasMaxLength(4000).IsRequired();
         builder.Property(entity => entity.MetadataJson);
 
         // Cursor pagination: (ConversationId, CreatedAt DESC, Id DESC).
         builder.HasIndex(entity => new { entity.ConversationId, entity.CreatedAt, entity.Id });
+        builder.HasIndex(entity => new { entity.ConversationId, entity.SenderUserId, entity.ClientMessageId })
+            .IsUnique()
+            .HasFilter("[ClientMessageId] IS NOT NULL AND [SenderUserId] IS NOT NULL");
 
         builder.HasOne(entity => entity.Conversation).WithMany(entity => entity.Messages).HasForeignKey(entity => entity.ConversationId).OnDelete(DeleteBehavior.Cascade);
-        builder.HasOne(entity => entity.SenderUser).WithMany().HasForeignKey(entity => entity.SenderUserId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne(entity => entity.SenderUser).WithMany().HasForeignKey(entity => entity.SenderUserId).IsRequired(false).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(entity => entity.ReplyTo).WithMany().HasForeignKey(entity => entity.ReplyToMessageId).OnDelete(DeleteBehavior.Restrict);
         builder.HasMany(entity => entity.Reactions).WithOne(entity => entity.Message).HasForeignKey(entity => entity.MessageId).OnDelete(DeleteBehavior.Cascade);
     }

@@ -25,6 +25,7 @@ public static class AuditActions
     public const string AiApiKeyUpdated = "AI_API_KEY_UPDATED";
     public const string AiModelUpdated = "AI_MODEL_UPDATED";
     public const string AiActionExecuted = "AI_ACTION_EXECUTED";
+    public const string AiAgentUiMutation = "AI_AGENT_UI_MUTATION";
 }
 
 public sealed class AuditLog : BaseEntity
