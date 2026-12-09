@@ -273,7 +273,13 @@ public sealed class UserAiPreference : AuditableEntity
         EnableSelectionPopover = enableSelectionPopover;
         EnableVoiceAutoSpeak = enableVoiceAutoSpeak;
         VoiceSpeechRate = Math.Clamp(voiceSpeechRate, 0.7m, 1.6m);
-        PreferredLanguage = string.Equals(preferredLanguage, "vi-en", StringComparison.OrdinalIgnoreCase) ? "vi-en" : "vi";
+        PreferredLanguage = string.IsNullOrWhiteSpace(preferredLanguage)
+            ? "vi"
+            : preferredLanguage.Trim().ToLowerInvariant() switch
+            {
+                "vi" or "vi-en" or "en" or "ja" or "ko" or "zh" or "fr" or "es" => preferredLanguage.Trim().ToLowerInvariant(),
+                _ => "vi"
+            };
     }
 }
 

@@ -34,6 +34,27 @@ public sealed class AiAssistantCoreTests
     private static AiToolRuntimeContext DefaultContext(string route = "/") =>
         new(Guid.NewGuid(), "TEST", route, true);
 
+    [Theory]
+    [InlineData("vi", "vi")]
+    [InlineData("vi-en", "vi-en")]
+    [InlineData("en", "en")]
+    [InlineData("ja", "ja")]
+    [InlineData("ko", "ko")]
+    [InlineData("zh", "zh")]
+    [InlineData("fr", "fr")]
+    [InlineData("es", "es")]
+    [InlineData("EN", "en")]
+    [InlineData("xx", "vi")]
+    public void UserAiPreference_Update_NormalizesSupportedLanguages(string input, string expected)
+    {
+        var preference = new UserAiPreference(Guid.NewGuid());
+
+        preference.Update("Cú Trí Tuệ", null, AiPersonaStyle.FRIENDLY, AiAvatarSkin.CLASSIC_OWL,
+            null, "RIGHT", "NORMAL", AiProactiveFrequency.BALANCED, true, true, false, 1.05m, input);
+
+        Assert.Equal(expected, preference.PreferredLanguage);
+    }
+
     [Fact]
     public void AiSystemConfig_Update_ClampsNumericBounds()
     {
