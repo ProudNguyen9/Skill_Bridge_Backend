@@ -35,6 +35,10 @@ public interface IChatService
 
     Task<(ChatOutcome Outcome, ChatMessageResponse? Message)> MarkConversationReadAsync(Guid userId, Guid conversationId, Guid? messageId, CancellationToken cancellationToken);
 
+    Task<IReadOnlyList<ChatMessageResponse>> SearchMessagesAsync(Guid userId, Guid conversationId, string query, int limit, CancellationToken cancellationToken);
+
+    Task<(ChatOutcome Outcome, ChatConversationResponse? Conversation, string? ErrorMessage)> PinMessageAsync(Guid userId, Guid conversationId, Guid? messageId, CancellationToken cancellationToken);
+
     Task<ChatOutcome> AcceptConversationAsync(Guid userId, Guid conversationId, CancellationToken cancellationToken);
 
     Task<ChatOutcome> DeclineConversationAsync(Guid userId, Guid conversationId, CancellationToken cancellationToken);

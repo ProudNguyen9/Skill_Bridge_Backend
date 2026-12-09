@@ -30,6 +30,7 @@ public interface IAiTool
     JsonElement ParameterSchema { get; }
     bool RequiresConfirmation { get; }
     bool IsDeepReasoningPreferred { get; }
+    bool IsClientExecuted => false;
 
     bool IsAuthorized(ICurrentUser currentUser);
 

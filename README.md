@@ -123,6 +123,18 @@ dotnet ef migrations has-pending-model-changes `
 - SQL Server dùng migration `SqlServerInitial` và snapshot hiện tại. Database host đã restore schema này.
 - Query đọc ưu tiên [`AsNoTracking()`](src/DNTU.SkillBridge.Api/Workspaces/WorkspaceService.cs:18), DTO projection và pagination server-side.
 
+## Trợ lý AI tự thao tác giao diện (Browser UI Agent)
+
+- Các endpoint quản lý phiên chạy có thể tạm dừng / tiếp diễn:
+  - `GET /api/v1/ai-assistant/runs/{runId}`: xem trạng thái lượt chạy `AiAgentRun`.
+  - `POST /api/v1/ai-assistant/runs/{runId}/continue`: tiếp tục vòng lặp SSE với kết quả tool `ui_*` từ trình duyệt hoặc sau khi xác nhận `AiPendingAction` (rate limit `ai-agent-step`: 60 lượt/phút mỗi người dùng).
+  - `POST /api/v1/ai-assistant/runs/{runId}/cancel`: dừng và đánh dấu lượt chạy `CANCELLED`.
+- Các trường cấu hình mới trong `AiSystemConfig` (`GET/PUT /api/v1/admin/ai-assistant/config`):
+  - `EnableAgentUiControl` (mặc định `false`): bật/tắt nhóm tool `ui_*`.
+  - `MaxAgentSteps` (mặc định `15`, kẹp `4..30`): giới hạn số bước tối đa mỗi lượt chạy.
+  - `AgentRunTokenBudget` (mặc định `120000`, kẹp `10000..500000`): ngân sách token tối đa mỗi lượt chạy.
+- Middleware `AiAgentRequestGuardMiddleware`: kiểm tra header `X-Ai-Agent-Run`, từ chối `403` với các endpoint vùng cấm (`/payments`, `/sepay`, `/admin/ai-assistant`, `/admin/users`, `/admin/roles`, `/account`, `/auth` trừ refresh/me) và ghi `AuditLog` (`AI_AGENT_UI_MUTATION`) cho thao tác ghi hợp lệ.
+
 ## Test và kiểm chứng
 
 ```powershell

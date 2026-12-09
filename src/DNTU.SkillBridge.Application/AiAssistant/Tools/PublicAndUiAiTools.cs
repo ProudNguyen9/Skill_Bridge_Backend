@@ -363,7 +363,18 @@ public sealed class NavigateAndSpotlightUiTool : IAiTool
         string? route = null;
         if (!string.IsNullOrWhiteSpace(rawRoute))
         {
-            route = NormalizeAliasRoute(rawRoute.Trim(), currentUser);
+            var trimmedRoute = rawRoute.Trim();
+            if (trimmedRoute.Contains("://", StringComparison.Ordinal)
+                || trimmedRoute.StartsWith("//", StringComparison.Ordinal)
+                || trimmedRoute.Contains('\\', StringComparison.Ordinal)
+                || trimmedRoute.Contains("..", StringComparison.Ordinal)
+                || trimmedRoute.Contains(':', StringComparison.Ordinal))
+            {
+                errorJson = "{\"error\":\"Đường dẫn điều hướng không hợp lệ hoặc không thuộc nội bộ hệ thống.\"}";
+                return null;
+            }
+
+            route = NormalizeAliasRoute(trimmedRoute, currentUser);
             if (!IsValidAppRoute(route))
             {
                 errorJson = AiToolSchemaHelper.Serialize(new
@@ -492,7 +503,25 @@ public sealed class PrefillUiFormTool : IAiTool
 
     public Task<AiToolExecutionResult> ExecuteAsync(JsonElement args, ICurrentUser currentUser, AiToolRuntimeContext context, CancellationToken cancellationToken)
     {
-        var targetRoute = AiToolSchemaHelper.GetString(args, "targetRoute");
+        var rawTargetRoute = AiToolSchemaHelper.GetString(args, "targetRoute");
+        string? targetRoute = null;
+        if (!string.IsNullOrWhiteSpace(rawTargetRoute))
+        {
+            var trimmed = rawTargetRoute.Trim();
+            if (!trimmed.StartsWith('/')
+                || trimmed.StartsWith("//", StringComparison.Ordinal)
+                || trimmed.Contains("://", StringComparison.Ordinal)
+                || trimmed.Contains('\\', StringComparison.Ordinal)
+                || trimmed.Contains("..", StringComparison.Ordinal)
+                || trimmed.Contains(':', StringComparison.Ordinal)
+                || AiAgentSafetyRules.IsForbiddenUiRoute(trimmed))
+            {
+                return Task.FromResult(new AiToolExecutionResult(false, "{\"error\":\"Không thể điền sẵn biểu mẫu ở đường dẫn nhạy cảm hoặc không hợp lệ.\"}"));
+            }
+
+            targetRoute = trimmed;
+        }
+
         var label = AiToolSchemaHelper.GetString(args, "label") ?? "Đang điền sẵn thông tin biểu mẫu giúp bạn...";
         args.TryGetProperty("fields", out var fields);
 
@@ -614,7 +643,7 @@ public sealed class ManageNotificationsAndRemindersTool(
                     UserId = userId,
                     Title = $"[Nhắc lại] {existing.Title}",
                     Note = AiToolSchemaHelper.GetString(args, "reminderNote") ?? "Thông báo bạn nhờ Trợ lý AI tạm hoãn trước đó.",
-                    Url = AiToolSchemaHelper.GetString(args, "targetUrl") ?? context.ClientRoute,
+                    Url = SanitizeSafeRoute(AiToolSchemaHelper.GetString(args, "targetUrl"), context.ClientRoute),
                     SourceNotificationId = notifId.Value,
                 });
                 outboxEnqueuer.Enqueue("ai.notification.snooze", snoozePayload, DateTimeOffset.UtcNow.AddMinutes(delayMinutes));
@@ -631,7 +660,7 @@ public sealed class ManageNotificationsAndRemindersTool(
                     UserId = userId,
                     Title = title,
                     Note = AiToolSchemaHelper.GetString(args, "reminderNote"),
-                    Url = AiToolSchemaHelper.GetString(args, "targetUrl") ?? context.ClientRoute,
+                    Url = SanitizeSafeRoute(AiToolSchemaHelper.GetString(args, "targetUrl"), context.ClientRoute),
                     SourceNotificationId = (Guid?)null,
                 });
                 outboxEnqueuer.Enqueue("ai.reminder.schedule", reminderPayload, DateTimeOffset.UtcNow.AddMinutes(delayMinutes));
@@ -645,5 +674,24 @@ public sealed class ManageNotificationsAndRemindersTool(
         }
 
         return new AiToolExecutionResult(true, AiToolSchemaHelper.Serialize(outcome), UiActions: uiActions, MutatedDomain: true);
+    }
+
+    private static string? SanitizeSafeRoute(string? rawUrl, string? fallback)
+    {
+        foreach (var candidate in new[] { rawUrl, fallback })
+        {
+            if (string.IsNullOrWhiteSpace(candidate)) continue;
+            var trimmed = candidate.Trim();
+            if (trimmed.StartsWith('/')
+                && !trimmed.StartsWith("//", StringComparison.Ordinal)
+                && !trimmed.Contains("://", StringComparison.Ordinal)
+                && !trimmed.Contains('\\', StringComparison.Ordinal)
+                && !trimmed.Contains(':', StringComparison.Ordinal))
+            {
+                return trimmed;
+            }
+        }
+
+        return null;
     }
 }

@@ -1,6 +1,9 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Asp.Versioning;
@@ -196,6 +199,11 @@ builder.Services.AddSingleton<IValidateOptions<CatalogOptions>, AppOptionsValida
 builder.Services.AddPersistence(builder.Configuration);
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>("postgresql");
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddSingleton<ISignedMediaUrlService, SignedMediaUrlService>();
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+});
 builder.Services.AddScoped<ICurrentUser, HttpCurrentUser>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.Configure<GoogleAuthOptions>(builder.Configuration.GetSection(GoogleAuthOptions.SectionName));
@@ -274,6 +282,13 @@ builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiToo
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.GetAdminPlatformInsightsTool>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.AdminVerifyPartnerOrLecturerTool>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.AdminBroadcastAnnouncementTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.UiReadPageTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.UiClickTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.UiTypeTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.UiSelectTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.UiPressKeyTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.UiScrollTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.UiNavigateTool>();
 builder.Services.AddHostedService<OutboxProcessor>();
 builder.Services.AddHostedService<DNTU.SkillBridge.Infrastructure.Files.FileCleanupService>();
 builder.Services.AddSignalR();
@@ -362,19 +377,29 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("ai-guest", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 15, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    // AI Agent Step: tối đa 60 bước tiếp diễn/phút mỗi người dùng khi tự thao tác giao diện.
+    options.AddPolicy("ai-agent-step", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 
-builder.Services.AddCors(options =>
+builder.Services.AddResponseCompression(options =>
 {
-    var corsConfig = builder.Configuration.GetSection(CorsOptions.SectionName).Get<CorsOptions>();
-    var origins = corsConfig?.AllowedOrigins?.ToArray() ?? ["http://localhost:5173", "http://localhost:3000"];
-    options.AddDefaultPolicy(policy =>
-    {
-        policy.WithOrigins(origins)
-              .AllowAnyHeader()
-              .AllowAnyMethod()
-              .AllowCredentials();
-    });
+    options.EnableForHttps = true;
+    options.Providers.Add<BrotliCompressionProvider>();
+    options.Providers.Add<GzipCompressionProvider>();
+    // Không nén SSE stream của AI Assistant để tránh buffer response theo chunk.
+    options.MimeTypes = ResponseCompressionDefaults.MimeTypes
+        .Where(mime => !string.Equals(mime, "text/event-stream", StringComparison.OrdinalIgnoreCase))
+        .Concat(["application/problem+json", "image/svg+xml"]);
+});
+builder.Services.Configure<BrotliCompressionProviderOptions>(options =>
+{
+    options.Level = CompressionLevel.Fastest;
+});
+builder.Services.Configure<GzipCompressionProviderOptions>(options =>
+{
+    options.Level = CompressionLevel.Fastest;
 });
 
 builder.Services.AddControllers()
@@ -451,6 +476,7 @@ using (var scope = app.Services.CreateScope())
 }
 
 app.UseExceptionHandler();
+app.UseForwardedHeaders();
 app.UseMiddleware<CorrelationIdMiddleware>();
 app.Use(async (context, next) =>
 {
@@ -468,19 +494,47 @@ app.Use(async (context, next) =>
 app.UseStatusCodePages();
 app.UseHttpsRedirection();
 app.UseCors(CorsPolicyName);
+app.UseResponseCompression();
 var uploadsPath = Path.Combine(app.Environment.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot"), "uploads");
 Directory.CreateDirectory(uploadsPath);
-app.UseStaticFiles();
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/uploads/chat", StringComparison.OrdinalIgnoreCase) ||
+        context.Request.Path.StartsWithSegments("/uploads/ai-attachments", StringComparison.OrdinalIgnoreCase))
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return;
+    }
+
+    await next();
+});
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = ctx =>
+    {
+        if (ctx.Context.Response.StatusCode == StatusCodes.Status200OK)
+        {
+            ctx.Context.Response.Headers.CacheControl = "public, max-age=86400";
+        }
+    }
+});
 app.UseStaticFiles(new StaticFileOptions
 {
     FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(uploadsPath),
     RequestPath = "/uploads",
-    ServeUnknownFileTypes = true
+    ServeUnknownFileTypes = true,
+    OnPrepareResponse = ctx =>
+    {
+        if (ctx.Context.Response.StatusCode == StatusCodes.Status200OK)
+        {
+            ctx.Context.Response.Headers.CacheControl = "public, max-age=86400";
+        }
+    }
 });
-app.UseRateLimiter();
-app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
+app.UseMiddleware<AiAgentRequestGuardMiddleware>();
 app.MapHub<NotificationHub>("/hubs/notifications");
 app.MapHub<ProjectHub>("/hubs/projects");
 app.MapHub<DNTU.SkillBridge.Api.Realtime.ChatHub>("/hubs/chat");

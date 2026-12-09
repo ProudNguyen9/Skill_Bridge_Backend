@@ -60,7 +60,7 @@ public sealed class User : AuditableEntity
     public void BanChat(string? reason, DateTimeOffset? until)
     {
         ChatBannedUntil = until;
-        ChatBanReason = reason;
+        ChatBanReason = string.IsNullOrWhiteSpace(reason) ? "Vi phạm quy tắc cộng đồng" : reason.Trim();
     }
 
     public void UnbanChat()

@@ -20,6 +20,8 @@ public sealed class Conversation : AuditableEntity
     public string? LastMessagePreview { get; private set; }
     public DateTimeOffset? LastMessageAt { get; private set; }
     public Guid CreatedByUserId { get; private set; }
+    public bool IsStrangerRequest { get; private set; }
+    public Guid? PinnedMessageId { get; private set; }
 
     public DNTU.SkillBridge.Domain.Projects.Project? Project { get; private set; }
     public ChatMessage? LastMessage { get; private set; }
@@ -38,6 +40,7 @@ public sealed class Conversation : AuditableEntity
             Type = ConversationType.DIRECT,
             DirectPairKey = pairKey,
             CreatedByUserId = createdByUserId,
+            IsStrangerRequest = targetStatus == ConversationRequestStatus.PENDING_REQUEST,
         };
         conversation.Participants.Add(new ConversationParticipant(conversation.Id, requesterUserId, ConversationParticipantRole.OWNER));
         conversation.Participants.Add(new ConversationParticipant(conversation.Id, targetUserId, ConversationParticipantRole.MEMBER, targetStatus));
@@ -76,6 +79,8 @@ public sealed class Conversation : AuditableEntity
     }
 
     public void SetAvatarUrl(string? avatarUrl) => AvatarUrl = avatarUrl;
+
+    public void PinMessage(Guid? messageId) => PinnedMessageId = messageId;
 }
 
 /// <summary>
@@ -151,7 +156,7 @@ public sealed class ChatMessage : AuditableEntity
     public static readonly TimeSpan EditWindow = TimeSpan.FromMinutes(15);
 
     public Guid ConversationId { get; private set; }
-    public Guid SenderUserId { get; private set; }
+    public Guid? SenderUserId { get; private set; }
     public ChatMessageType MessageType { get; private set; }
     public string Content { get; private set; } = string.Empty;
 
@@ -159,19 +164,27 @@ public sealed class ChatMessage : AuditableEntity
     public string? MetadataJson { get; private set; }
 
     public Guid? ReplyToMessageId { get; private set; }
+    public string? ClientMessageId { get; private set; }
     public bool IsEdited { get; private set; }
     public DateTimeOffset? EditedAt { get; private set; }
     public bool IsDeleted { get; private set; }
     public DateTimeOffset? DeletedAt { get; private set; }
 
     public Conversation Conversation { get; private set; } = null!;
-    public DNTU.SkillBridge.Domain.Identity.User SenderUser { get; private set; } = null!;
+    public DNTU.SkillBridge.Domain.Identity.User? SenderUser { get; private set; }
     public ChatMessage? ReplyTo { get; private set; }
     public ICollection<ChatMessageReaction> Reactions { get; } = [];
 
     private ChatMessage() { }
 
-    public ChatMessage(Guid conversationId, Guid senderUserId, ChatMessageType messageType, string content, string? metadataJson = null, Guid? replyToMessageId = null)
+    public ChatMessage(
+        Guid conversationId,
+        Guid? senderUserId,
+        ChatMessageType messageType,
+        string content,
+        string? metadataJson = null,
+        Guid? replyToMessageId = null,
+        string? clientMessageId = null)
     {
         if (string.IsNullOrWhiteSpace(content)) throw new ArgumentException("Message content is required.", nameof(content));
         ConversationId = conversationId;
@@ -180,20 +193,23 @@ public sealed class ChatMessage : AuditableEntity
         Content = content.Length > 4000 ? content[..4000] : content;
         MetadataJson = metadataJson;
         ReplyToMessageId = replyToMessageId;
+        var cleanClientMsgId = string.IsNullOrWhiteSpace(clientMessageId) ? null : clientMessageId.Trim();
+        ClientMessageId = cleanClientMsgId is not null && cleanClientMsgId.Length > 64 ? cleanClientMsgId[..64] : cleanClientMsgId;
     }
 
     public static ChatMessage SystemMessage(Guid conversationId, string content) =>
-        new(conversationId, Guid.Empty, ChatMessageType.SYSTEM, content);
+        new(conversationId, null, ChatMessageType.SYSTEM, content);
 
     public bool CanEdit(Guid userId, DateTimeOffset now) =>
         !IsDeleted
-        && SenderUserId == userId
+        && SenderUserId.HasValue
+        && SenderUserId.Value == userId
         && MessageType == ChatMessageType.TEXT
         && now - CreatedAt <= EditWindow;
 
     public void Edit(string newContent, DateTimeOffset now)
     {
-        if (!CanEdit(SenderUserId, now)) throw new InvalidOperationException("Message can no longer be edited.");
+        if (!SenderUserId.HasValue || !CanEdit(SenderUserId.Value, now)) throw new InvalidOperationException("Message can no longer be edited.");
         Content = newContent.Length > 4000 ? newContent[..4000] : newContent;
         IsEdited = true;
         EditedAt = now;

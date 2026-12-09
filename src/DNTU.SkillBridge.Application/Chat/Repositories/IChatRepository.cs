@@ -31,7 +31,8 @@ public sealed record ChatConversationRow(
     Guid? OtherUserId,
     string? OtherDisplayName,
     string? OtherAvatarUrl,
-    string? OtherRole);
+    string? OtherRole,
+    Guid? PinnedMessageId = null);
 
 /// <summary>Dòng tin nhắn đã project (kèm thông tin người gửi + tin nhắn reply).</summary>
 public sealed record ChatMessageRow(
@@ -49,7 +50,8 @@ public sealed record ChatMessageRow(
     bool IsEdited,
     DateTimeOffset? EditedAt,
     bool IsDeleted,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    string? ClientMessageId = null);
 
 /// <summary>Cụm reaction gộp theo tin nhắn.</summary>
 public sealed record ChatMessageReactionRow(Guid MessageId, string Emoji, int Count, IReadOnlyCollection<Guid> UserIds);
@@ -110,7 +112,11 @@ public interface IChatRepository
     // ----- Tin nhắn -----
     Task<ChatMessage?> GetMessageAsync(Guid messageId, CancellationToken cancellationToken);
     Task<ChatMessageRow?> GetMessageRowAsync(Guid messageId, CancellationToken cancellationToken);
+    Task<ChatMessageRow?> FindMessageByClientIdAsync(Guid conversationId, Guid senderUserId, string clientMessageId, CancellationToken cancellationToken);
     Task<IReadOnlyList<ChatMessageRow>> ListMessagesAsync(Guid conversationId, DateTimeOffset? beforeCreatedAt, int limit, CancellationToken cancellationToken);
+    Task<IReadOnlyList<ChatMessageRow>> ListMessagesAsync(Guid conversationId, DateTimeOffset? beforeCreatedAt, Guid? beforeId, int limit, CancellationToken cancellationToken) =>
+        ListMessagesAsync(conversationId, beforeCreatedAt, limit, cancellationToken);
+    Task<IReadOnlyList<ChatMessageRow>> SearchConversationMessagesAsync(Guid conversationId, string query, int limit, CancellationToken cancellationToken);
     Task<IReadOnlyList<ChatMessageReactionRow>> GetReactionsForMessagesAsync(IReadOnlyCollection<Guid> messageIds, CancellationToken cancellationToken);
 
     // ----- Quan hệ / chống spam -----
@@ -121,6 +127,8 @@ public interface IChatRepository
     Task<(Guid UserId, string DisplayName, string? ChatBanReason, DateTimeOffset? ChatBannedUntil)?> GetUserChatStateAsync(Guid userId, CancellationToken cancellationToken);
     Task<bool> IsAdminUserAsync(Guid userId, CancellationToken cancellationToken);
     Task<bool> HasOpenReportAsync(Guid messageId, Guid reporterUserId, CancellationToken cancellationToken);
+    Task<int> CountOpenReportsByUserAsync(Guid reporterUserId, CancellationToken cancellationToken);
+    Task<IReadOnlyCollection<Guid>> ListPeerUserIdsForPresenceAsync(Guid userId, CancellationToken cancellationToken);
     Task<bool> HasProjectAccessAsync(Guid userId, Guid projectId, CancellationToken cancellationToken);
     Task<Guid?> GetCompanyPrimaryUserAsync(Guid companyId, CancellationToken cancellationToken);
 

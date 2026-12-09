@@ -516,9 +516,10 @@ public sealed class MultiProviderLlmGateway(
                     var blocks = new List<object>();
                     foreach (var att in turn.Attachments)
                     {
+                        var isPdf = string.Equals(att.MimeType, "application/pdf", StringComparison.OrdinalIgnoreCase);
                         blocks.Add(new
                         {
-                            type = "image",
+                            type = isPdf ? "document" : "image",
                             source = new
                             {
                                 type = "base64",
@@ -697,11 +698,22 @@ public sealed class MultiProviderLlmGateway(
                     };
                     foreach (var att in turn.Attachments)
                     {
-                        parts.Add(new
+                        if (att.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
                         {
-                            type = "image_url",
-                            image_url = new { url = $"data:{att.MimeType};base64,{att.Base64Data}" },
-                        });
+                            parts.Add(new
+                            {
+                                type = "image_url",
+                                image_url = new { url = $"data:{att.MimeType};base64,{att.Base64Data}" },
+                            });
+                        }
+                        else
+                        {
+                            parts.Add(new
+                            {
+                                type = "text",
+                                text = $"[Tài liệu đính kèm ({att.MimeType}): {att.FileName ?? "attachment"}]",
+                            });
+                        }
                     }
                     messages.Add(new { role = "user", content = parts });
                 }

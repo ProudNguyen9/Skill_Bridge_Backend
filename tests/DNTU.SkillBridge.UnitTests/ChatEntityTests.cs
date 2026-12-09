@@ -79,12 +79,12 @@ public sealed class ChatEntityTests
         var message = new ChatMessage(Guid.NewGuid(), Guid.NewGuid(), ChatMessageType.TEXT, "Xin chào", null);
         message.CreatedAt = now; // Thực tế được stamp khi SaveChanges.
 
-        Assert.True(message.CanEdit(message.SenderUserId, now.AddMinutes(10)));
+        Assert.True(message.CanEdit(message.SenderUserId!.Value, now.AddMinutes(10)));
         message.Edit("Đã chỉnh sửa", now.AddMinutes(10));
         Assert.True(message.IsEdited);
         Assert.Equal("Đã chỉnh sửa", message.Content);
 
-        Assert.False(message.CanEdit(message.SenderUserId, now.AddMinutes(16)));
+        Assert.False(message.CanEdit(message.SenderUserId.Value, now.AddMinutes(16)));
         Assert.Throws<InvalidOperationException>(() => message.Edit("Quá hạn", now.AddMinutes(16)));
     }
 
@@ -97,7 +97,7 @@ public sealed class ChatEntityTests
         Assert.False(message.CanEdit(Guid.NewGuid(), now.AddMinutes(1)));
 
         var image = new ChatMessage(Guid.NewGuid(), Guid.NewGuid(), ChatMessageType.IMAGE, "anh.png", "{}");
-        Assert.False(image.CanEdit(image.SenderUserId, now.AddMinutes(1)));
+        Assert.False(image.CanEdit(image.SenderUserId!.Value, now.AddMinutes(1)));
     }
 
     [Fact]
@@ -135,11 +135,26 @@ public sealed class ChatEntityTests
     }
 
     [Fact]
-    public void SystemMessage_UsesEmptySender()
+    public void SystemMessage_UsesNullSender()
     {
         var message = ChatMessage.SystemMessage(Guid.NewGuid(), "Nhóm đã được tạo");
-        Assert.Equal(Guid.Empty, message.SenderUserId);
+        Assert.Null(message.SenderUserId);
         Assert.Equal(ChatMessageType.SYSTEM, message.MessageType);
+    }
+
+    [Fact]
+    public void Conversation_StrangerRequestAndPinMessage_TracksState()
+    {
+        var reqId = Guid.NewGuid();
+        var targetId = Guid.NewGuid();
+        var conv = Conversation.CreateDirect(reqId, targetId, reqId, ConversationRequestStatus.PENDING_REQUEST);
+        Assert.True(conv.IsStrangerRequest);
+
+        var msgId = Guid.NewGuid();
+        conv.PinMessage(msgId);
+        Assert.Equal(msgId, conv.PinnedMessageId);
+        conv.PinMessage(null);
+        Assert.Null(conv.PinnedMessageId);
     }
 
     [Fact]

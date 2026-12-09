@@ -1,3 +1,4 @@
+using DNTU.SkillBridge.Application.AiAssistant;
 using DNTU.SkillBridge.Application.AiAssistant.Abstractions;
 using DNTU.SkillBridge.Domain.AiAssistant;
 using DNTU.SkillBridge.Infrastructure.Persistence;
@@ -83,12 +84,21 @@ public sealed class AiAssistantRepository(AppDbContext dbContext) : IAiAssistant
             .Take(take)
             .ToListAsync(cancellationToken);
 
-    public async Task<AiChatSession?> GetSessionAsync(Guid sessionId, bool includeMessages, CancellationToken cancellationToken)
+    public Task<AiChatSession?> GetSessionAsync(Guid sessionId, bool includeMessages, CancellationToken cancellationToken) =>
+        GetSessionAsync(sessionId, includeMessages, null, cancellationToken);
+
+    public async Task<AiChatSession?> GetSessionAsync(
+        Guid sessionId,
+        bool includeMessages,
+        int? recentMessageLimit,
+        CancellationToken cancellationToken)
     {
         IQueryable<AiChatSession> query = dbContext.AiChatSessions;
         if (includeMessages)
         {
-            query = query.Include(s => s.Messages.OrderBy(m => m.CreatedAt));
+            query = recentMessageLimit is > 0
+                ? query.Include(s => s.Messages.OrderByDescending(m => m.CreatedAt).Take(recentMessageLimit.Value))
+                : query.Include(s => s.Messages.OrderBy(m => m.CreatedAt));
         }
 
         return await query.FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken);
@@ -138,6 +148,46 @@ public sealed class AiAssistantRepository(AppDbContext dbContext) : IAiAssistant
             .Take(20)
             .ToListAsync(cancellationToken);
 
+    public Task AddAgentRunAsync(AiAgentRun run, CancellationToken cancellationToken)
+    {
+        dbContext.AiAgentRuns.Add(run);
+        return Task.CompletedTask;
+    }
+
+    public Task<AiAgentRun?> GetAgentRunAsync(Guid runId, CancellationToken cancellationToken) =>
+        dbContext.AiAgentRuns.FirstOrDefaultAsync(x => x.Id == runId, cancellationToken);
+
+    public Task<AiAgentRun?> GetLatestActiveAgentRunForUserAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return dbContext.AiAgentRuns
+            .Where(x =>
+                x.UserId == userId
+                && (x.Status == AiAgentRunStatus.RUNNING
+                    || x.Status == AiAgentRunStatus.AWAITING_CLIENT
+                    || x.Status == AiAgentRunStatus.AWAITING_CONFIRMATION)
+                && x.ExpiresAt > now)
+            .OrderByDescending(x => x.CreatedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public async Task<int> MarkExpiredAgentRunsAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken)
+    {
+        var expired = await dbContext.AiAgentRuns
+            .Where(x =>
+                (x.Status == AiAgentRunStatus.RUNNING
+                    || x.Status == AiAgentRunStatus.AWAITING_CLIENT
+                    || x.Status == AiAgentRunStatus.AWAITING_CONFIRMATION)
+                && x.ExpiresAt <= nowUtc)
+            .ToListAsync(cancellationToken);
+        foreach (var run in expired)
+        {
+            run.MarkExpired();
+        }
+
+        return expired.Count;
+    }
+
     public Task AddUsageLogAsync(AiUsageAndActionLog log, CancellationToken cancellationToken)
     {
         dbContext.AiUsageAndActionLogs.Add(log);
@@ -164,5 +214,63 @@ public sealed class AiAssistantRepository(AppDbContext dbContext) : IAiAssistant
             .Take(take)
             .ToListAsync(cancellationToken);
 
+    public async Task<AiUsageAnalyticsAggregate> GetUsageAnalyticsAggregateAsync(DateTimeOffset weekStartUtc, CancellationToken cancellationToken)
+    {
+        var baseQuery = dbContext.AiUsageAndActionLogs.AsNoTracking().Where(x => x.CreatedAt >= weekStartUtc);
+
+        var dailyBuckets = await baseQuery
+            .GroupBy(x => new { x.CreatedAt.Year, x.CreatedAt.Month, x.CreatedAt.Day })
+            .Select(g => new AiUsageDailyAggregate(
+                g.Key.Year,
+                g.Key.Month,
+                g.Key.Day,
+                g.Count(),
+                g.Sum(i => (long)i.PromptTokens + i.CompletionTokens),
+                g.Count(i => i.WasGuardrailBlocked),
+                g.Count(i => i.MutatingActionExecuted)))
+            .ToListAsync(cancellationToken);
+
+        var byRole = await baseQuery
+            .GroupBy(x => x.ActorRole)
+            .Select(g => new AiRoleUsagePoint(
+                g.Key,
+                g.Count(),
+                g.Sum(i => (long)i.PromptTokens + i.CompletionTokens)))
+            .OrderByDescending(x => x.Requests)
+            .ToListAsync(cancellationToken);
+
+        var byModel = await baseQuery
+            .Where(x => x.ModelId != string.Empty)
+            .GroupBy(x => new { x.Provider, x.ModelId })
+            .Select(g => new AiProviderUsagePoint(
+                g.Key.Provider,
+                g.Key.ModelId,
+                g.Count(),
+                g.Sum(i => (long)i.PromptTokens + i.CompletionTokens)))
+            .OrderByDescending(x => x.Tokens)
+            .Take(10)
+            .ToListAsync(cancellationToken);
+
+        var recentLogs = await baseQuery
+            .OrderByDescending(x => x.CreatedAt)
+            .Take(60)
+            .ToListAsync(cancellationToken);
+
+        return new AiUsageAnalyticsAggregate(dailyBuckets, byRole, byModel, recentLogs);
+    }
+
     public Task SaveChangesAsync(CancellationToken cancellationToken) => dbContext.SaveChangesAsync(cancellationToken);
+
+    public async Task<bool> TrySaveChangesAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return false;
+        }
+    }
 }
