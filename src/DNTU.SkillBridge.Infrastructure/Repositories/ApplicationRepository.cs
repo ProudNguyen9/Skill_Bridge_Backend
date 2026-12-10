@@ -1456,6 +1456,7 @@ public sealed class ApplicationRepository(
                 a.CoverLetter,
                 a.CreatedAt,
                 a.WithdrawnAt,
+                a.Project.CompanyId,
                 a.ApplicationType.ToString(),
                 a.TeamId,
                 a.Team?.Name,
@@ -1481,8 +1482,7 @@ public sealed class ApplicationRepository(
                 hasJoinTeam ? joinTeamInfo.Name : null,
                 a.JoinProposedRole,
                 a.Team?.AvatarUrl,
-                hasJoinTeam ? joinTeamInfo.AvatarUrl : null,
-                a.Project.CompanyId);
+                hasJoinTeam ? joinTeamInfo.AvatarUrl : null);
         }).ToList();
     }
 

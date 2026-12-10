@@ -84,6 +84,7 @@ public sealed record ApplicationResponse(
     string? CoverLetter,
     DateTimeOffset CreatedAt,
     DateTimeOffset? WithdrawnAt,
+    Guid CompanyId,
     string ApplicationType = "INDIVIDUAL",
     Guid? TeamId = null,
     string? TeamName = null,
@@ -109,8 +110,7 @@ public sealed record ApplicationResponse(
     string? JoinTargetTeamName = null,
     string? JoinProposedRole = null,
     string? TeamAvatarUrl = null,
-    string? JoinTargetTeamAvatarUrl = null,
-    Guid CompanyId = default);
+    string? JoinTargetTeamAvatarUrl = null);
 
 public sealed class ApplicationListQuery : PageQuery
 {
