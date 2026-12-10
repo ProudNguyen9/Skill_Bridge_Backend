@@ -14,12 +14,12 @@ public sealed class CatalogRepository(AppDbContext dbContext) : ICatalogReposito
         var rows = await dbContext.Skills
             .AsNoTracking()
             .Where(skill => includeInactive || skill.IsActive)
-            .OrderBy(skill => skill.Name)
-            .ThenBy(skill => skill.Code)
             .Select(skill => new { skill.Id, skill.Code, skill.Name, skill.Category, skill.Description, skill.IsActive, skill.BadgeImageUrl })
             .ToListAsync(cancellationToken);
 
         return rows
+            .OrderBy(skill => skill.Name, StringComparer.Ordinal)
+            .ThenBy(skill => skill.Code, StringComparer.Ordinal)
             .Select(skill => new SkillResponse(
                 skill.Id,
                 skill.Code,

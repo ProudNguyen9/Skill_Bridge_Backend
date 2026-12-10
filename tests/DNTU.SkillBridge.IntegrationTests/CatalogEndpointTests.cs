@@ -201,7 +201,8 @@ public sealed class CatalogEndpointTests(CatalogApiFactory factory)
         await factory.RunWithDbContextAsync(async dbContext =>
         {
             await using var transaction = await dbContext.Database.BeginTransactionAsync();
-            dbContext.Skills.Add(new Skill("DUPLICATE_CODE", "React", SkillCategory.TECHNICAL));
+            var existingName = await dbContext.Skills.Select(skill => skill.Name).FirstAsync();
+            dbContext.Skills.Add(new Skill("DUPLICATE_CODE", existingName, SkillCategory.TECHNICAL));
             await Assert.ThrowsAnyAsync<DbUpdateException>(() => dbContext.SaveChangesAsync());
         });
     }

@@ -216,9 +216,25 @@ public sealed class AiAssistantRepository(AppDbContext dbContext) : IAiAssistant
 
     public async Task<AiUsageAnalyticsAggregate> GetUsageAnalyticsAggregateAsync(DateTimeOffset weekStartUtc, CancellationToken cancellationToken)
     {
+        // EF Core 10 cannot reliably translate the grouped aggregate shapes below for SQL Server,
+        // so the raw rows are projected once and aggregated in memory. The window is bounded to 14 days.
         var baseQuery = dbContext.AiUsageAndActionLogs.AsNoTracking().Where(x => x.CreatedAt >= weekStartUtc);
 
-        var dailyBuckets = await baseQuery
+        var rawRows = await baseQuery
+            .Select(x => new
+            {
+                x.CreatedAt,
+                x.ActorRole,
+                x.Provider,
+                x.ModelId,
+                x.PromptTokens,
+                x.CompletionTokens,
+                x.WasGuardrailBlocked,
+                x.MutatingActionExecuted,
+            })
+            .ToListAsync(cancellationToken);
+
+        var dailyBuckets = rawRows
             .GroupBy(x => new { x.CreatedAt.Year, x.CreatedAt.Month, x.CreatedAt.Day })
             .Select(g => new AiUsageDailyAggregate(
                 g.Key.Year,
@@ -228,18 +244,18 @@ public sealed class AiAssistantRepository(AppDbContext dbContext) : IAiAssistant
                 g.Sum(i => (long)i.PromptTokens + i.CompletionTokens),
                 g.Count(i => i.WasGuardrailBlocked),
                 g.Count(i => i.MutatingActionExecuted)))
-            .ToListAsync(cancellationToken);
+            .ToList();
 
-        var byRole = await baseQuery
+        var byRole = rawRows
             .GroupBy(x => x.ActorRole)
             .Select(g => new AiRoleUsagePoint(
                 g.Key,
                 g.Count(),
                 g.Sum(i => (long)i.PromptTokens + i.CompletionTokens)))
             .OrderByDescending(x => x.Requests)
-            .ToListAsync(cancellationToken);
+            .ToList();
 
-        var byModel = await baseQuery
+        var byModel = rawRows
             .Where(x => x.ModelId != string.Empty)
             .GroupBy(x => new { x.Provider, x.ModelId })
             .Select(g => new AiProviderUsagePoint(
@@ -249,7 +265,7 @@ public sealed class AiAssistantRepository(AppDbContext dbContext) : IAiAssistant
                 g.Sum(i => (long)i.PromptTokens + i.CompletionTokens)))
             .OrderByDescending(x => x.Tokens)
             .Take(10)
-            .ToListAsync(cancellationToken);
+            .ToList();
 
         var recentLogs = await baseQuery
             .OrderByDescending(x => x.CreatedAt)
