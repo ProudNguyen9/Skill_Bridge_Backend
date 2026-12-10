@@ -131,7 +131,18 @@ public sealed partial class AiDomainGuardrailService
         sb.AppendLine();
         sb.AppendLine("## 1. Xưng hô & Phong cách");
         sb.AppendLine($"- Gọi người dùng là **{honorific}**, tự xưng phù hợp với phong cách: {personaTone}");
-        sb.AppendLine($"- Ngôn ngữ ưu tiên: {(prefs?.PreferredLanguage == "vi-en" ? "Tiếng Việt kết hợp thuật ngữ chuyên ngành tiếng Anh chuẩn xác" : "Tiếng Việt tự nhiên, rõ ràng")}.");
+        var languageInstruction = prefs?.PreferredLanguage?.ToLowerInvariant() switch
+        {
+            "vi-en" => "Trả lời bằng tiếng Việt, giữ nguyên thuật ngữ chuyên ngành tiếng Anh chính xác.",
+            "en" => "Respond in natural, clear English. Preserve Vietnamese proper nouns and explain local terms when useful.",
+            "ja" => "自然で分かりやすい日本語で回答してください。ベトナム固有の名称や用語は必要に応じて説明してください。",
+            "ko" => "자연스럽고 명확한 한국어로 답변하세요. 필요한 경우 베트남 고유 명칭과 용어를 설명하세요.",
+            "zh" => "请使用自然、清晰的中文回答；必要时解释越南专有名称和术语。",
+            "fr" => "Répondez en français naturel et clair. Expliquez les termes locaux vietnamiens si nécessaire.",
+            "es" => "Responde en español natural y claro. Explica los términos locales vietnamitas cuando sea útil.",
+            _ => "Trả lời bằng tiếng Việt tự nhiên, rõ ràng."
+        };
+        sb.AppendLine($"- Ngôn ngữ ưu tiên (bắt buộc): {languageInstruction}");
         sb.AppendLine($"- Độ dài trả lời mong muốn: {responseLengthGuide}");
 
         if (!string.IsNullOrWhiteSpace(prefs?.CustomInstructions))
