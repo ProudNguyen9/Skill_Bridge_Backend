@@ -23,7 +23,8 @@ public sealed class SkillVerificationsController(
     AppDbContext dbContext,
     ICurrentUser currentUser,
     ISocialActivityWriter socialActivityWriter,
-    DNTU.SkillBridge.Application.Notifications.INotificationWriter? notificationWriter = null) : ControllerBase
+    DNTU.SkillBridge.Application.Notifications.INotificationWriter? notificationWriter = null,
+    ILogger<SkillVerificationsController>? logger = null) : ControllerBase
 {
     /// <summary>Sinh viên xem danh sách các yêu cầu xác thực kỹ năng của bản thân.</summary>
     [HttpGet("students/skills/requests")]
@@ -577,8 +578,9 @@ public sealed class SkillVerificationsController(
                 {
                     fileUrls = JsonSerializer.Deserialize<List<string>>(r.EvidenceFileUrlsJson) ?? [];
                 }
-                catch
+                catch (JsonException ex)
                 {
+                    logger?.LogWarning(ex, "Malformed EvidenceFileUrlsJson on skill verification request {RequestId}.", r.Id);
                     fileUrls = [];
                 }
             }

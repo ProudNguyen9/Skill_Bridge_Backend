@@ -260,6 +260,157 @@ public sealed class MultiProviderLlmGateway(
         return results;
     }
 
+    public async Task<string?> TranscribeAudioAsync(
+        byte[] audioBytes,
+        string mimeType,
+        string language,
+        CancellationToken cancellationToken)
+    {
+        if (audioBytes.Length == 0) return string.Empty;
+
+        var client = httpClientFactory.CreateClient(HttpClientName);
+        client.Timeout = TimeSpan.FromSeconds(30);
+        var normalizedLang = string.IsNullOrWhiteSpace(language) ? "vi" : language.Trim();
+
+        // 1. Ưu tiên Gemini multimodal inlineData (hỗ trợ tốt tiếng Việt & nhiều định dạng audio)
+        var geminiKeys = await ResolveCandidateKeysAsync(AiProviderKind.GEMINI, cancellationToken);
+        if (geminiKeys.Count > 0)
+        {
+            var base64Audio = Convert.ToBase64String(audioBytes);
+            var prompt = normalizedLang.StartsWith("vi", StringComparison.OrdinalIgnoreCase)
+                ? "Hãy chép lại chính xác lời nói tiếng Việt trong đoạn âm thanh này. Chỉ trả về đúng phần văn bản đã nói, không thêm bình luận hay dấu ngoặc."
+                : $"Transcribe the spoken audio accurately in language '{normalizedLang}'. Return only the verbatim transcript without commentary.";
+
+            foreach (var candidate in geminiKeys)
+            {
+                try
+                {
+                    var baseUrl = string.IsNullOrWhiteSpace(candidate.BaseUrl)
+                        ? "https://generativelanguage.googleapis.com"
+                        : candidate.BaseUrl.TrimEnd('/');
+                    var url = $"{baseUrl}/v1beta/models/gemini-2.5-flash:generateContent?key={Uri.EscapeDataString(candidate.RawKey)}";
+                    var body = new
+                    {
+                        contents = new[]
+                        {
+                            new
+                            {
+                                role = "user",
+                                parts = new object[]
+                                {
+                                    new { inlineData = new { mimeType, data = base64Audio } },
+                                    new { text = prompt }
+                                }
+                            }
+                        },
+                        generationConfig = new { temperature = 0.0, maxOutputTokens = 512 }
+                    };
+
+                    using var req = new HttpRequestMessage(HttpMethod.Post, url)
+                    {
+                        Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json")
+                    };
+                    using var res = await client.SendAsync(req, cancellationToken);
+                    if (!res.IsSuccessStatusCode)
+                    {
+                        logger.LogWarning("Gemini audio transcription failed with HTTP {Status}.", (int)res.StatusCode);
+                        continue;
+                    }
+
+                    using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(cancellationToken));
+                    if (doc.RootElement.TryGetProperty("candidates", out var candidatesProp) &&
+                        candidatesProp.ValueKind == JsonValueKind.Array &&
+                        candidatesProp.GetArrayLength() > 0 &&
+                        candidatesProp[0].TryGetProperty("content", out var contentProp) &&
+                        contentProp.TryGetProperty("parts", out var partsProp) &&
+                        partsProp.ValueKind == JsonValueKind.Array)
+                    {
+                        var sb = new StringBuilder();
+                        foreach (var part in partsProp.EnumerateArray())
+                        {
+                            if (part.TryGetProperty("text", out var textProp) && textProp.ValueKind == JsonValueKind.String)
+                            {
+                                sb.Append(textProp.GetString());
+                            }
+                        }
+
+                        var transcript = sb.ToString().Trim();
+                        if (!string.IsNullOrWhiteSpace(transcript))
+                        {
+                            return transcript;
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "Gemini audio transcription threw an exception.");
+                }
+            }
+        }
+
+        // 2. Fallback sang OpenAI / Groq Whisper API
+        var ext = mimeType.ToLowerInvariant() switch
+        {
+            "audio/mpeg" or "audio/mp3" => ".mp3",
+            "audio/wav" => ".wav",
+            "audio/webm" => ".webm",
+            "audio/ogg" => ".ogg",
+            "audio/aac" => ".aac",
+            _ => ".m4a"
+        };
+
+        foreach (var (provider, modelId) in new[]
+        {
+            (AiProviderKind.GROQ, "whisper-large-v3-turbo"),
+            (AiProviderKind.OPENAI, "whisper-1")
+        })
+        {
+            var keys = await ResolveCandidateKeysAsync(provider, cancellationToken);
+            foreach (var candidate in keys)
+            {
+                try
+                {
+                    var openAiBase = ResolveOpenAiCompatibleBaseUrl(provider, candidate.BaseUrl);
+                    using var form = new MultipartFormDataContent();
+                    var audioContent = new ByteArrayContent(audioBytes);
+                    audioContent.Headers.ContentType = new MediaTypeHeaderValue(mimeType);
+                    form.Add(audioContent, "file", $"voice{ext}");
+                    form.Add(new StringContent(modelId), "model");
+                    form.Add(new StringContent(normalizedLang.Split('-')[0]), "language");
+
+                    using var req = new HttpRequestMessage(HttpMethod.Post, $"{openAiBase}/audio/transcriptions")
+                    {
+                        Content = form
+                    };
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", candidate.RawKey);
+
+                    using var res = await client.SendAsync(req, cancellationToken);
+                    if (!res.IsSuccessStatusCode)
+                    {
+                        logger.LogWarning("{Provider} audio transcription failed with HTTP {Status}.", provider, (int)res.StatusCode);
+                        continue;
+                    }
+
+                    using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(cancellationToken));
+                    if (doc.RootElement.TryGetProperty("text", out var textProp) && textProp.ValueKind == JsonValueKind.String)
+                    {
+                        var transcript = textProp.GetString()?.Trim();
+                        if (!string.IsNullOrWhiteSpace(transcript))
+                        {
+                            return transcript;
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "{Provider} audio transcription threw an exception.", provider);
+                }
+            }
+        }
+
+        return geminiKeys.Count > 0 ? string.Empty : null;
+    }
+
     // ---------- Candidate Key Pool Resolution ----------
 
     private async Task<List<KeyCandidate>> ResolveCandidateKeysAsync(AiProviderKind provider, CancellationToken cancellationToken)
@@ -377,7 +528,7 @@ public sealed class MultiProviderLlmGateway(
             {
                 JsonElement responseJson;
                 try { responseJson = JsonSerializer.Deserialize<JsonElement>(turn.Content); }
-                catch { responseJson = JsonSerializer.SerializeToElement(new { result = turn.Content }); }
+                catch (JsonException) { responseJson = JsonSerializer.SerializeToElement(new { result = turn.Content }); }
 
                 var responsePart = new
                 {
@@ -953,7 +1104,7 @@ public sealed class MultiProviderLlmGateway(
     {
         if (string.IsNullOrWhiteSpace(raw)) return JsonSerializer.SerializeToElement(new { });
         try { return JsonSerializer.Deserialize<JsonElement>(raw); }
-        catch { return JsonSerializer.SerializeToElement(new { raw }); }
+        catch (JsonException) { return JsonSerializer.SerializeToElement(new { raw }); }
     }
 
     private static string Truncate(string? value, int max)

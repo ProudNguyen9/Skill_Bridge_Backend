@@ -22,17 +22,20 @@ public sealed class AuthService(
     IPasswordHasher<User> passwordHasher,
     IOptions<JwtOptions> jwtOptions,
     IUnitOfWork unitOfWork,
-    ICompanyRepository companyRepository) : IAuthService
+    ICompanyRepository companyRepository,
+    IOptions<AuthenticationOptions>? authenticationOptions = null) : IAuthService
 {
     private readonly JwtOptions _jwtOptions = jwtOptions.Value;
+    private readonly AuthenticationOptions _authOptions = authenticationOptions?.Value ?? new AuthenticationOptions();
 
     public async Task<RegisterResult> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken)
     {
         var normalizedEmail = request.Email.Trim().ToUpperInvariant();
         var normalizedStudentCode = request.StudentCode?.Trim().ToUpperInvariant();
         var normalizedLecturerCode = request.LecturerCode?.Trim().ToUpperInvariant();
+        var isLocalTestDomain = normalizedEmail.EndsWith("@SKILLBRIDGE.LOCAL", StringComparison.Ordinal);
         var isDntuEmail = normalizedEmail.EndsWith("@DNTU.EDU.VN", StringComparison.Ordinal) ||
-                          normalizedEmail.EndsWith("@SKILLBRIDGE.LOCAL", StringComparison.Ordinal);
+                          (_authOptions.AllowLocalTestDomain && isLocalTestDomain);
 
         if (request.AccountType == RegistrationAccountType.Student)
         {
@@ -90,7 +93,7 @@ public sealed class AuthService(
         var user = new User(request.Email, request.DisplayName, string.Empty);
         user.SetPasswordHash(passwordHasher.HashPassword(user, request.Password));
         user.AssignRole(role.Id);
-        if (request.Email.EndsWith("@skillbridge.local", StringComparison.OrdinalIgnoreCase))
+        if (_authOptions.AllowLocalTestDomain && isLocalTestDomain)
         {
             user.SetEmailVerified();
         }
@@ -160,7 +163,7 @@ public sealed class AuthService(
             return null;
         }
 
-        return await CreateSessionAsync(user, cancellationToken);
+        return await CreateSessionAsync(user, isNewUser: false, cancellationToken, rememberMe: request.RememberMe);
     }
 
     public async Task<AuthResponse?> LoginWithGoogleAsync(GoogleIdentity identity, RegistrationAccountType? targetRole, CancellationToken cancellationToken)
@@ -172,8 +175,14 @@ public sealed class AuthService(
             return null;
         }
 
+        var isDevIdentity = identity.IsDevToken || subject.StartsWith("dev-sub-", StringComparison.OrdinalIgnoreCase);
+        if (isDevIdentity && !_authOptions.AllowDevGoogleToken)
+        {
+            return null;
+        }
+
         var isDntuEmail = email.EndsWith("@dntu.edu.vn", StringComparison.OrdinalIgnoreCase) ||
-                          email.EndsWith("@skillbridge.local", StringComparison.OrdinalIgnoreCase);
+                          (_authOptions.AllowLocalTestDomain && email.EndsWith("@skillbridge.local", StringComparison.OrdinalIgnoreCase));
 
         var isNewUser = false;
         var user = await authRepository.FindUserByGoogleSubjectWithPermissionsAsync(subject, cancellationToken);
@@ -253,6 +262,15 @@ public sealed class AuthService(
             }
             else
             {
+                if (isDevIdentity)
+                {
+                    var existingWithRoles = await authRepository.FindUserWithPermissionsAsync(user.Id, cancellationToken);
+                    if (existingWithRoles is null || IsPrivilegedRole(existingWithRoles))
+                    {
+                        return null;
+                    }
+                }
+
                 if (!user.IsActive || !user.LinkGoogleIdentity(subject))
                 {
                     return null;
@@ -269,6 +287,11 @@ public sealed class AuthService(
 
         var fullUser = await authRepository.FindUserWithPermissionsAsync(user.Id, cancellationToken);
         if (fullUser is null || !fullUser.IsActive)
+        {
+            return null;
+        }
+
+        if (isDevIdentity && IsPrivilegedRole(fullUser))
         {
             return null;
         }
@@ -386,9 +409,11 @@ public sealed class AuthService(
     private async Task<AuthResponse> CreateSessionAsync(User user, CancellationToken cancellationToken) =>
         await CreateSessionAsync(user, isNewUser: false, cancellationToken);
 
-    private async Task<AuthResponse> CreateSessionAsync(User user, bool isNewUser, CancellationToken cancellationToken)
+    private async Task<AuthResponse> CreateSessionAsync(User user, bool isNewUser, CancellationToken cancellationToken, bool rememberMe = true)
     {
-        var expiresAt = DateTimeOffset.UtcNow.AddDays(_jwtOptions.RefreshTokenDays);
+        var expiresAt = rememberMe
+            ? DateTimeOffset.UtcNow.AddDays(_jwtOptions.RefreshTokenDays)
+            : DateTimeOffset.UtcNow.AddHours(Math.Min(12, _jwtOptions.RefreshTokenDays * 24));
         var session = new UserSession(user.Id, expiresAt);
         var rawRefreshToken = CreateRawRefreshToken();
         session.RefreshTokens.Add(new RefreshToken(session.Id, HashToken(rawRefreshToken), 1, expiresAt));
@@ -585,6 +610,11 @@ public sealed class AuthService(
 
     private string HashVerificationCode(string code) => Convert.ToHexString(
         HMACSHA256.HashData(Encoding.UTF8.GetBytes(_jwtOptions.SigningKey), Encoding.UTF8.GetBytes(code)));
+
+    private static bool IsPrivilegedRole(User user) =>
+        user.UserRoles.Any(r =>
+            r.Role.Name.Equals(RoleNames.Admin, StringComparison.OrdinalIgnoreCase) ||
+            r.Role.Name.Equals(RoleNames.SuperAdmin, StringComparison.OrdinalIgnoreCase));
 
     private static string CreateVerificationCode() =>
         RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", CultureInfo.InvariantCulture);

@@ -2,10 +2,12 @@ using Asp.Versioning;
 using DNTU.SkillBridge.Api.Authentication;
 using DNTU.SkillBridge.Application.Authentication;
 using DNTU.SkillBridge.Application.Common;
+using DNTU.SkillBridge.Application.Common.Options;
 using DNTU.SkillBridge.Application.Common.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Google.Apis.Auth;
 
@@ -19,10 +21,14 @@ public sealed class AuthController(
     IAuthService authService,
     ICurrentUser currentUser,
     IAccountEmailSender accountEmailSender,
-    IOptions<GoogleAuthOptions> googleAuthOptions) : ControllerBase
+    IOptions<GoogleAuthOptions> googleAuthOptions,
+    IHostEnvironment hostEnvironment,
+    IOptions<AuthenticationOptions> authenticationOptions,
+    ILogger<AuthController>? logger = null) : ControllerBase
 {
     [HttpPost("register")]
     [AllowAnonymous]
+    [EnableRateLimiting("register")]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<ApiResponse<object>>> Register(RegisterRequest request, CancellationToken cancellationToken)
@@ -45,6 +51,7 @@ public sealed class AuthController(
 
     [HttpPost("login")]
     [AllowAnonymous]
+    [EnableRateLimiting("login")]
     [ProducesResponseType(typeof(ApiResponse<AuthResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<ApiResponse<AuthResponse>>> Login(LoginRequest request, CancellationToken cancellationToken)
@@ -66,14 +73,27 @@ public sealed class AuthController(
         string email;
         string subject;
         string? name;
+        var isDevToken = false;
 
-        // Cho phép dev token định dạng dev-google-token:email:name:subject để kiểm thử môi trường local
+        // Chỉ cho phép dev-google-token trong môi trường Development khi AllowDevGoogleToken được bật tường minh.
         if (request.Credential.StartsWith("dev-google-token:", StringComparison.OrdinalIgnoreCase))
         {
+            if (!hostEnvironment.IsDevelopment() || !authenticationOptions.Value.AllowDevGoogleToken)
+            {
+                return Unauthorized();
+            }
+
+            isDevToken = true;
             var parts = request.Credential.Split(':');
-            email = parts.Length > 1 ? parts[1].Trim() : "student@dntu.edu.vn";
-            name = parts.Length > 2 ? parts[2].Trim() : email[..email.IndexOf('@')];
-            subject = parts.Length > 3 ? parts[3].Trim() : "dev-sub-" + email.GetHashCode();
+            email = parts.Length > 1 ? parts[1].Trim() : string.Empty;
+            var atPos = email.IndexOf('@');
+            if (atPos <= 0 || atPos >= email.Length - 1)
+            {
+                return Unauthorized();
+            }
+
+            name = parts.Length > 2 && !string.IsNullOrWhiteSpace(parts[2]) ? parts[2].Trim() : email[..atPos];
+            subject = parts.Length > 3 && !string.IsNullOrWhiteSpace(parts[3]) ? parts[3].Trim() : "dev-sub-" + email.ToLowerInvariant();
         }
         else
         {
@@ -119,9 +139,10 @@ public sealed class AuthController(
             }
         }
 
-        var displayName = string.IsNullOrWhiteSpace(name) ? email[..email.IndexOf('@')] : name;
+        var atIndex = email.IndexOf('@');
+        var displayName = string.IsNullOrWhiteSpace(name) ? (atIndex > 0 ? email[..atIndex] : email) : name;
         var result = await authService.LoginWithGoogleAsync(
-            new GoogleIdentity(subject, email, displayName),
+            new GoogleIdentity(subject, email, displayName, IsDevToken: isDevToken),
             request.TargetRole,
             cancellationToken);
 
@@ -215,6 +236,7 @@ public sealed class AuthController(
     }
     [HttpPost("verify-email")]
     [AllowAnonymous]
+    [EnableRateLimiting("verify-email")]
     [ProducesResponseType(typeof(ApiResponse<AuthResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<ApiResponse<AuthResponse>>> VerifyEmail(VerifyEmailOtpRequest request, CancellationToken cancellationToken)
@@ -230,11 +252,11 @@ public sealed class AuthController(
         {
             var roleLabel = !string.IsNullOrWhiteSpace(result.RoleName) ? result.RoleName : "Thành viên";
             var displayName = !string.IsNullOrWhiteSpace(result.DisplayName) ? result.DisplayName : request.Email[..request.Email.IndexOf('@')];
-            await accountEmailSender.SendWelcomeEmailAsync(request.Email, displayName, roleLabel, cancellationToken);
+            await accountEmailSender.SendWelcomeEmailAsync(request.Email, displayName, roleLabel, cancellationToken, "Email OTP");
         }
-        catch
+        catch (Exception ex)
         {
-            // Không để lỗi gửi email làm gián đoạn
+            logger?.LogWarning(ex, "Failed to send welcome email after OTP verification for {Email}.", request.Email);
         }
 
         return Ok(new ApiResponse<AuthResponse>(result));
@@ -242,6 +264,7 @@ public sealed class AuthController(
 
     [HttpPost("resend-verification")]
     [AllowAnonymous]
+    [EnableRateLimiting("resend-verification")]
     [ProducesResponseType(StatusCodes.Status202Accepted)]
     public async Task<IActionResult> ResendVerification(EmailRequest request, CancellationToken cancellationToken)
     {
@@ -271,6 +294,7 @@ public sealed class AuthController(
 
     [HttpPost("reset-password")]
     [AllowAnonymous]
+    [EnableRateLimiting("password-recovery")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<IActionResult> ResetPassword(ResetPasswordRequest request, CancellationToken cancellationToken) =>
         await authService.ResetPasswordAsync(request.Token, request.NewPassword, cancellationToken) ? NoContent() : Unauthorized();

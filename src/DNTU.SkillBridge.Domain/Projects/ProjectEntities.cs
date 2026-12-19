@@ -216,7 +216,7 @@ public sealed class Project : AuditableEntity
         {
             return JsonSerializer.Deserialize<List<string>>(json) ?? [];
         }
-        catch
+        catch (JsonException)
         {
             return [];
         }

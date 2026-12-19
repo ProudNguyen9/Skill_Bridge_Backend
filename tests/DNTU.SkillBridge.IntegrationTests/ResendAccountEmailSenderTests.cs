@@ -72,6 +72,26 @@ public sealed class ResendAccountEmailSenderTests
         Assert.DoesNotContain("private-token", exception.Message);
     }
 
+    [Fact]
+    public async Task WelcomeEmail_UsesActualVerificationMethod_AndDoesNotHardcodeGoogle()
+    {
+        var handler = new RecordingHandler(HttpStatusCode.OK);
+        using var client = new HttpClient(handler);
+        var sender = CreateSender(client, enabled: true);
+
+        await sender.SendWelcomeEmailAsync("student@dntu.edu.vn", "Nguyễn An", "Sinh viên", CancellationToken.None, "Email OTP");
+
+        using var payload = JsonDocument.Parse(handler.RequestBody!);
+        var root = payload.RootElement;
+        var html = root.GetProperty("html").GetString()!;
+        var text = root.GetProperty("text").GetString()!;
+
+        Assert.Contains("Đã xác minh qua Email OTP", html);
+        Assert.Contains("Đã xác minh qua Email OTP", text);
+        Assert.DoesNotContain("Google", html);
+        Assert.DoesNotContain("Google", text);
+    }
+
     private static ResendAccountEmailSender CreateSender(HttpClient client, bool enabled) => new(
         client,
         Options.Create(new EmailOptions

@@ -114,29 +114,54 @@ builder.Services
 
 const string CorsPolicyName = "AllowFrontend";
 
-var defaultAllowedOrigins = new[]
-{
-    "http://localhost:5017",
-    "http://localhost:5173",
-    "http://localhost:3000"
-};
+var isDevOrTestEnv = builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Test");
+var defaultAllowedOrigins = isDevOrTestEnv
+    ? new[]
+    {
+        "http://localhost:5017",
+        "http://localhost:5173",
+        "http://localhost:3000"
+    }
+    : Array.Empty<string>();
 
 var configuredOrigins = builder.Configuration
     .GetSection(CorsOptions.SectionName)
     .Get<CorsOptions>()?.AllowedOrigins ?? [];
 
+var allowLocalhostInProduction = builder.Configuration.GetValue<bool>("Cors:AllowLocalhostInProduction");
 var effectiveOrigins = defaultAllowedOrigins
     .Union(configuredOrigins, StringComparer.OrdinalIgnoreCase)
+    .Where(origin =>
+    {
+        if (isDevOrTestEnv || allowLocalhostInProduction) return true;
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)) return false;
+        return !uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            && !uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
+            && !uri.Host.Equals("::1", StringComparison.OrdinalIgnoreCase);
+    })
     .ToArray();
+
+if (effectiveOrigins.Length == 0)
+{
+    var frontendBaseUrl = builder.Configuration["App:FrontendBaseUrl"];
+    if (Uri.TryCreate(frontendBaseUrl, UriKind.Absolute, out var frontendUri) &&
+        (isDevOrTestEnv || (!frontendUri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) && !frontendUri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase))))
+    {
+        effectiveOrigins = [frontendUri.GetLeftPart(UriPartial.Authority)];
+    }
+}
 
 builder.Services.AddCors(options =>
 {
     options.AddPolicy(CorsPolicyName, policy =>
     {
-        policy.WithOrigins(effectiveOrigins)
-              .AllowAnyHeader()
-              .AllowAnyMethod()
-              .AllowCredentials();
+        if (effectiveOrigins.Length > 0)
+        {
+            policy.WithOrigins(effectiveOrigins)
+                  .AllowAnyHeader()
+                  .AllowAnyMethod()
+                  .AllowCredentials();
+        }
     });
 });
 
@@ -197,7 +222,7 @@ builder.Services.AddSingleton<IValidateOptions<RedisOptions>, AppOptionsValidato
 builder.Services.AddSingleton<IValidateOptions<CatalogOptions>, AppOptionsValidator>();
 
 builder.Services.AddPersistence(builder.Configuration);
-builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>("postgresql");
+builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>("sqlserver");
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton<ISignedMediaUrlService, SignedMediaUrlService>();
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
@@ -207,6 +232,21 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 builder.Services.AddScoped<ICurrentUser, HttpCurrentUser>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.Configure<GoogleAuthOptions>(builder.Configuration.GetSection(GoogleAuthOptions.SectionName));
+builder.Services
+    .AddOptions<AuthenticationOptions>()
+    .BindConfiguration(AuthenticationOptions.SectionName)
+    .PostConfigure(options =>
+    {
+        if (!builder.Environment.IsDevelopment())
+        {
+            options.SeedTestAccounts = false;
+            options.AllowDevGoogleToken = false;
+        }
+        if (!builder.Environment.IsDevelopment() && !builder.Environment.IsEnvironment("Test"))
+        {
+            options.AllowLocalTestDomain = false;
+        }
+    });
 builder.Services.AddScoped<ICatalogService, CatalogService>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.Students.IStudentService, DNTU.SkillBridge.Application.Students.StudentService>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.Companies.ICompanyService, DNTU.SkillBridge.Application.Companies.CompanyService>();
@@ -289,8 +329,26 @@ builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiToo
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.UiPressKeyTool>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.UiScrollTool>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.UiNavigateTool>();
+builder.Services.AddHttpClient("ExpoPush", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(5);
+});
 builder.Services.AddHostedService<OutboxProcessor>();
 builder.Services.AddHostedService<DNTU.SkillBridge.Infrastructure.Files.FileCleanupService>();
+builder.Services.AddHostedService<DNTU.SkillBridge.Infrastructure.Analytics.ReportExportWorker>();
+var redisOptions = builder.Configuration.GetSection(RedisOptions.SectionName).Get<RedisOptions>() ?? new RedisOptions();
+if (redisOptions.Enabled && !string.IsNullOrWhiteSpace(redisOptions.ConnectionString))
+{
+    builder.Services.AddStackExchangeRedisCache(options =>
+    {
+        options.Configuration = redisOptions.ConnectionString;
+        options.InstanceName = "skillbridge:";
+    });
+}
+else
+{
+    builder.Services.AddDistributedMemoryCache();
+}
 builder.Services.AddSignalR();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.Workspaces.IProjectRealtimeNotifier, DNTU.SkillBridge.Api.Realtime.ProjectRealtimeNotifier>();
 builder.Services.AddHttpClient(nameof(DNTU.SkillBridge.Api.Files.S3CompatibleFileStorage));
@@ -352,6 +410,16 @@ builder.Services.AddAuthorization(options =>
 });
 builder.Services.AddRateLimiter(options =>
 {
+    var disableRateLimitForTests = builder.Environment.IsEnvironment("Test")
+        && builder.Configuration.GetValue<bool>("RateLimiting:DisableForTests");
+
+    RateLimitPartition<string> CreateIpFixedWindow(HttpContext context, int permitLimit) =>
+        disableRateLimitForTests
+            ? RateLimitPartition.GetNoLimiter("test")
+            : RateLimitPartition.GetFixedWindowLimiter(
+                context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = permitLimit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 });
+
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.OnRejected = async (context, cancellationToken) =>
     {
@@ -363,12 +431,27 @@ builder.Services.AddRateLimiter(options =>
             Type = "https://tools.ietf.org/html/rfc9110#section-15.5.9"
         }, cancellationToken);
     };
-    options.AddPolicy("login", context => RateLimitPartition.GetFixedWindowLimiter(
-        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
-    options.AddPolicy("password-recovery", context => RateLimitPartition.GetFixedWindowLimiter(
-        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("login", context => CreateIpFixedWindow(context, 10));
+    options.AddPolicy("register", context => CreateIpFixedWindow(context, 5));
+    options.AddPolicy("verify-email", context => CreateIpFixedWindow(context, 5));
+    options.AddPolicy("resend-verification", context => CreateIpFixedWindow(context, 3));
+    options.AddPolicy("password-recovery", context => CreateIpFixedWindow(context, 5));
+    options.AddPolicy("ai-attachment", context =>
+    {
+        if (disableRateLimitForTests)
+        {
+            return RateLimitPartition.GetNoLimiter("test");
+        }
+
+        var userId = context.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        var key = userId is not null
+            ? $"user:{userId}"
+            : $"ip:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+        var limit = userId is not null ? 10 : 5;
+        return RateLimitPartition.GetFixedWindowLimiter(
+            key,
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = limit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 });
+    });
     // Chat: tối đa 30 tin nhắn/phút cho mỗi người dùng (chống spam tự động).
     options.AddPolicy("chat-send", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -455,24 +538,39 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    if (builder.Configuration.GetValue<bool>("Database:ApplyMigrations") || app.Environment.IsDevelopment())
+    if (builder.Configuration.GetValue<bool?>("Database:ApplyMigrations") ?? true)
     {
-        var pending = await dbContext.Database.GetPendingMigrationsAsync();
-        if (pending.Any())
+        var pending = (await dbContext.Database.GetPendingMigrationsAsync()).ToList();
+        if (pending.Count > 0)
         {
+            app.Logger.LogInformation("Applying {Count} pending EF Core migration(s)...", pending.Count);
             await dbContext.Database.MigrateAsync();
         }
     }
     await IdentitySeed.SeedAsync(dbContext, CancellationToken.None);
-    if (app.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Authentication:SeedTestAccounts"))
+    var authSeedOptions = scope.ServiceProvider.GetRequiredService<IOptions<AuthenticationOptions>>().Value;
+    if (app.Environment.IsDevelopment() && authSeedOptions.SeedTestAccounts)
     {
-        await DevelopmentTestAccountSeed.SeedAsync(
-            dbContext,
-            scope.ServiceProvider.GetRequiredService<IPasswordHasher<User>>(),
-            CancellationToken.None);
+        if (IsLocalDatabaseConnection(dbContext.Database.GetConnectionString()))
+        {
+            await DevelopmentTestAccountSeed.SeedAsync(
+                dbContext,
+                scope.ServiceProvider.GetRequiredService<IPasswordHasher<User>>(),
+                CancellationToken.None,
+                resetExistingPasswords: builder.Configuration.GetValue<bool>("Authentication:ResetTestAccountPasswords"));
+        }
+        else
+        {
+            app.Logger.LogWarning("Skipping DevelopmentTestAccountSeed because the configured database connection is not local.");
+        }
     }
     await CatalogSeed.SeedAsync(dbContext, CancellationToken.None);
     await AiAssistantSeed.SeedAsync(dbContext, CancellationToken.None);
+}
+
+if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Test") && !builder.Configuration.GetValue<bool>("Email:Enabled"))
+{
+    app.Logger.LogWarning("Email delivery is disabled (Email:Enabled=false). Verification OTP, password reset, and welcome emails will not be sent.");
 }
 
 app.UseExceptionHandler();
@@ -518,13 +616,22 @@ app.UseStaticFiles(new StaticFileOptions
         }
     }
 });
+var uploadsContentTypeProvider = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider(
+    new Dictionary<string, string>(DNTU.SkillBridge.Application.Files.DirectFileUploadPolicy.AllowedExtensionMimeMap, StringComparer.OrdinalIgnoreCase));
 app.UseStaticFiles(new StaticFileOptions
 {
     FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(uploadsPath),
     RequestPath = "/uploads",
-    ServeUnknownFileTypes = true,
+    ServeUnknownFileTypes = false,
+    ContentTypeProvider = uploadsContentTypeProvider,
     OnPrepareResponse = ctx =>
     {
+        ctx.Context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        if (!DNTU.SkillBridge.Application.Files.DirectFileUploadPolicy.IsSafeInlineContentType(ctx.Context.Response.ContentType))
+        {
+            ctx.Context.Response.Headers["Content-Disposition"] = "attachment";
+            ctx.Context.Response.Headers["Content-Security-Policy"] = "default-src 'none'; sandbox";
+        }
         if (ctx.Context.Response.StatusCode == StatusCodes.Status200OK)
         {
             ctx.Context.Response.Headers.CacheControl = "public, max-age=86400";
@@ -539,14 +646,17 @@ app.MapHub<NotificationHub>("/hubs/notifications");
 app.MapHub<ProjectHub>("/hubs/projects");
 app.MapHub<DNTU.SkillBridge.Api.Realtime.ChatHub>("/hubs/chat");
 
-app.MapOpenApi();
-app.UseSwagger();
-app.UseSwaggerUI(options =>
+if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Test") || builder.Configuration.GetValue<bool>("Swagger:Enabled"))
 {
-    options.SwaggerEndpoint("/swagger/v1/swagger.json", "DNTU SkillBridge API v1");
-    options.RoutePrefix = "swagger";
-    options.DocumentTitle = "DNTU SkillBridge API";
-});
+    app.MapOpenApi();
+    app.UseSwagger();
+    app.UseSwaggerUI(options =>
+    {
+        options.SwaggerEndpoint("/swagger/v1/swagger.json", "DNTU SkillBridge API v1");
+        options.RoutePrefix = "swagger";
+        options.DocumentTitle = "DNTU SkillBridge API";
+    });
+}
 
 app.MapHealthChecks("/health/live", new HealthCheckOptions
 {
@@ -556,6 +666,28 @@ app.MapHealthChecks("/health/ready");
 app.MapControllers();
 
 app.Run();
+
+static bool IsLocalDatabaseConnection(string? connectionString)
+{
+    if (string.IsNullOrWhiteSpace(connectionString)) return false;
+    try
+    {
+        var dataSource = new SqlConnectionStringBuilder(connectionString).DataSource?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(dataSource)) return false;
+
+        var hostPart = dataSource.Split(',')[0].Split('\\')[0].Trim();
+        return dataSource.StartsWith("(localdb)\\", StringComparison.OrdinalIgnoreCase)
+            || hostPart.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            || hostPart.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
+            || hostPart.Equals("::1", StringComparison.OrdinalIgnoreCase)
+            || hostPart.Equals(".", StringComparison.OrdinalIgnoreCase)
+            || hostPart.Equals("(local)", StringComparison.OrdinalIgnoreCase);
+    }
+    catch (Exception ex) when (ex is ArgumentException or FormatException)
+    {
+        return false;
+    }
+}
 
 public sealed class SwaggerTagDescriptionsDocumentFilter : Swashbuckle.AspNetCore.SwaggerGen.IDocumentFilter
 {

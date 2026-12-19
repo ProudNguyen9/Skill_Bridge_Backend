@@ -12,7 +12,21 @@ public sealed class FileCleanupService(IServiceScopeFactory scopeFactory, IOptio
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!quartzOptions.Value.Enabled) return;
+        if (!quartzOptions.Value.Enabled)
+        {
+            logger.LogInformation("FileCleanupService is disabled (Quartz:Enabled=false).");
+            return;
+        }
+
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
         var interval = TimeSpan.FromMinutes(quartzOptions.Value.FileCleanupIntervalMinutes);
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -26,7 +40,14 @@ public sealed class FileCleanupService(IServiceScopeFactory scopeFactory, IOptio
             {
                 logger.LogError(exception, "Pending file upload cleanup cycle failed.");
             }
-            await Task.Delay(interval, stoppingToken);
+            try
+            {
+                await Task.Delay(interval, stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
         }
     }
 }

@@ -1050,7 +1050,7 @@ public sealed class ChatService(
             var metadata = JsonSerializer.Deserialize<AttachmentMetadata>(row.MetadataJson, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
             return string.IsNullOrWhiteSpace(metadata?.StorageKey) ? null : SignChatAttachmentViewUrl(metadata.StorageKey);
         }
-        catch
+        catch (JsonException)
         {
             return null;
         }

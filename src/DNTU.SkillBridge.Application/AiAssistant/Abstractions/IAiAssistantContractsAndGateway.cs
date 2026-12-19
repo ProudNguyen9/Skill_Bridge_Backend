@@ -5,6 +5,7 @@ namespace DNTU.SkillBridge.Application.AiAssistant.Abstractions;
 
 public interface IAiAssistantRepository
 {
+    Task<AiSystemConfig?> GetSystemConfigAsync(CancellationToken cancellationToken);
     Task<AiSystemConfig> GetOrCreateSystemConfigAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<AiApiKey>> ListApiKeysAsync(bool activeOnly, CancellationToken cancellationToken);
     Task<AiApiKey?> GetApiKeyAsync(Guid id, CancellationToken cancellationToken);
@@ -17,7 +18,9 @@ public interface IAiAssistantRepository
     Task AddModelProfileAsync(AiModelProfile profile, CancellationToken cancellationToken);
     void RemoveModelProfile(AiModelProfile profile);
 
+    Task<UserAiPreference?> GetUserPreferenceAsync(Guid userId, CancellationToken cancellationToken);
     Task<UserAiPreference> GetOrCreateUserPreferenceAsync(Guid userId, CancellationToken cancellationToken);
+    Task<bool> UserExistsAsync(Guid userId, CancellationToken cancellationToken);
 
     Task<IReadOnlyList<AiChatSession>> ListUserSessionsAsync(Guid userId, int take, CancellationToken cancellationToken);
     Task<IReadOnlyList<AiChatSession>> ListGuestSessionsAsync(string guestSessionId, int take, CancellationToken cancellationToken);
@@ -116,6 +119,12 @@ public interface ILlmGateway
         AiApiKey keyEntity,
         string rawApiKey,
         IReadOnlySet<string> existingModelIds,
+        CancellationToken cancellationToken);
+
+    Task<string?> TranscribeAudioAsync(
+        byte[] audioBytes,
+        string mimeType,
+        string language,
         CancellationToken cancellationToken);
 }
 

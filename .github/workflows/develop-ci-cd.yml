@@ -131,11 +131,32 @@ jobs:
           FTP_PORT: ${{ secrets.FTP_PORT }}
         run: |
           printf '%s\n' '<!doctype html><html><body>Deployment in progress. Please retry shortly.</body></html>' > app_offline.htm
-          curl --fail --show-error --silent --ftp-pasv \
+          curl --fail --show-error --silent --ftp-pasv --ssl-reqd --tlsv1.2 \
             --user "$FTP_USERNAME:$FTP_PASSWORD" \
             --upload-file app_offline.htm \
             "ftp://$FTP_SERVER:${FTP_PORT:-21}/app_offline.htm"
           sleep 10
+
+      - name: Apply EF Core database migrations
+        env:
+          PLESK_DB_CONNECTION_STRING: ${{ secrets.PLESK_DB_CONNECTION_STRING }}
+          DB_HOST: ${{ secrets.DB_HOST }}
+          DB_PORT: ${{ secrets.DB_PORT }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        run: |
+          DEPLOY_DB_CONNECTION="$PLESK_DB_CONNECTION_STRING"
+          if [ -z "$DEPLOY_DB_CONNECTION" ] && [ -n "$DB_HOST" ] && [ -n "$DB_NAME" ] && [ -n "$DB_USERNAME" ] && [ -n "$DB_PASSWORD" ]; then
+            DEPLOY_DB_CONNECTION="Server=${DB_HOST},${DB_PORT:-1433};Database=${DB_NAME};User Id=${DB_USERNAME};Password=${DB_PASSWORD};Encrypt=True;TrustServerCertificate=True;Connect Timeout=30;"
+          fi
+
+          if [ -z "$DEPLOY_DB_CONNECTION" ]; then
+            echo "::warning::No PLESK_DB_CONNECTION_STRING or DB_* secrets configured; relying on API startup migration (Database:ApplyMigrations=true)."
+          else
+            dotnet tool install --global dotnet-ef --version 10.0.11
+            dotnet ef database update --project src/DNTU.SkillBridge.Infrastructure --startup-project src/DNTU.SkillBridge.Api --configuration Release --connection "$DEPLOY_DB_CONNECTION"
+          fi
 
       - name: Deploy to Plesk via FTPS
         uses: SamKirkland/FTP-Deploy-Action@v4.4.0
@@ -143,7 +164,7 @@ jobs:
           server: ${{ secrets.FTP_SERVER }}
           username: ${{ secrets.FTP_USERNAME }}
           password: ${{ secrets.FTP_PASSWORD }}
-          protocol: ftp
+          protocol: ftps
           port: 21
           local-dir: ./publish/
           server-dir: ./
@@ -160,7 +181,7 @@ jobs:
           FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
           FTP_PORT: ${{ secrets.FTP_PORT }}
         run: |
-          curl --fail --show-error --silent --ftp-pasv \
+          curl --fail --show-error --silent --ftp-pasv --ssl-reqd --tlsv1.2 \
             --user "$FTP_USERNAME:$FTP_PASSWORD" \
             -Q 'DELE app_offline.htm' \
             "ftp://$FTP_SERVER:${FTP_PORT:-21}/"

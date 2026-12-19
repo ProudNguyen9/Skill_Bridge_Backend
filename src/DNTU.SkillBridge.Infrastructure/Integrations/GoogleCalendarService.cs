@@ -28,18 +28,25 @@ public sealed class GoogleCalendarService(
     private const string TokenEndpoint = "https://oauth2.googleapis.com/token";
     private const string CalendarEventsEndpoint = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
     private const string CalendarEventsScope = "https://www.googleapis.com/auth/calendar.events openid email";
+    private const string EncryptedTokenPrefix = "enc:v1:";
+    private static readonly byte[] HkdfInfo = Encoding.UTF8.GetBytes("DNTU.SkillBridge.GoogleCalendar.RefreshToken.v1");
     private static readonly TimeSpan StateLifetime = TimeSpan.FromMinutes(10);
 
     private readonly GoogleCalendarOptions _options = calendarOptions.Value;
     private readonly string _stateKey = !string.IsNullOrWhiteSpace(calendarOptions.Value.StateSigningKey)
         ? calendarOptions.Value.StateSigningKey
         : jwtOptions.Value.SigningKey;
+    private readonly string _encryptionKeyMaterial = !string.IsNullOrWhiteSpace(calendarOptions.Value.TokenEncryptionKey)
+        ? calendarOptions.Value.TokenEncryptionKey
+        : !string.IsNullOrWhiteSpace(calendarOptions.Value.StateSigningKey)
+            ? calendarOptions.Value.StateSigningKey
+            : jwtOptions.Value.SigningKey;
 
-    public string BuildAuthorizationUrl(Guid userId, string? redirectUriOverride = null)
+    public string BuildAuthorizationUrl(Guid userId, string? redirectUriOverride = null, string? returnPath = null)
     {
         if (!_options.IsConfigured) throw new InvalidOperationException("GoogleCalendar integration is not configured.");
         var redirectUri = ResolveRedirectUri(redirectUriOverride);
-        var state = SignState(userId);
+        var state = SignState(userId, returnPath);
         var query = new Dictionary<string, string>
         {
             ["client_id"] = _options.ClientId!,
@@ -76,14 +83,15 @@ public sealed class GoogleCalendarService(
         }
 
         var email = DecodeJwtEmail(token.IdToken) ?? "google-user";
+        var protectedRefreshToken = ProtectRefreshToken(token.RefreshToken);
         var existing = await dbContext.GoogleCalendarIntegrations.SingleOrDefaultAsync(item => item.UserId == userId, cancellationToken);
         if (existing is null)
         {
-            dbContext.GoogleCalendarIntegrations.Add(new Domain.Integrations.GoogleCalendarIntegration(userId, email, token.RefreshToken));
+            dbContext.GoogleCalendarIntegrations.Add(new Domain.Integrations.GoogleCalendarIntegration(userId, email, protectedRefreshToken));
         }
         else
         {
-            existing.UpdateTokens(email, token.RefreshToken);
+            existing.UpdateTokens(email, protectedRefreshToken);
         }
         await dbContext.SaveChangesAsync(cancellationToken);
         return true;
@@ -111,7 +119,8 @@ public sealed class GoogleCalendarService(
             .SingleOrDefaultAsync(item => item.UserId == userId, cancellationToken);
         if (integration is null) return (GoogleLinkOutcome.NotConnected, null);
 
-        var accessToken = await RefreshAccessTokenAsync(integration.RefreshToken, cancellationToken);
+        var rawRefreshToken = UnprotectRefreshToken(integration.RefreshToken);
+        var accessToken = await RefreshAccessTokenAsync(rawRefreshToken, cancellationToken);
         if (string.IsNullOrWhiteSpace(accessToken)) return (GoogleLinkOutcome.Failed, null);
 
         var payload = new
@@ -161,9 +170,15 @@ public sealed class GoogleCalendarService(
 
     // ---- OAuth state signing (anti-CSRF / anti-replay) ----
 
-    public static bool TryReadState(string state, string signingKey, out Guid userId)
+    public static bool TryReadState(string state, string signingKey, out Guid userId) =>
+        TryReadState(state, signingKey, out userId, out _);
+
+    public static bool TryReadState(string state, string signingKey, out Guid userId, out string returnPath)
     {
         userId = Guid.Empty;
+        returnPath = "/company/meetings";
+        if (string.IsNullOrWhiteSpace(state)) return false;
+
         var parts = state.Split('.', 2);
         if (parts.Length != 2) return false;
 
@@ -190,14 +205,91 @@ public sealed class GoogleCalendarService(
         if (!CryptographicOperations.FixedTimeEquals(expectedSignature, providedSignature)) return false;
 
         var segments = payload.Split('|');
-        if (segments.Length != 3 || !Guid.TryParseExact(segments[0], "N", out userId)) return false;
+        if (segments.Length is < 3 or > 4 || !Guid.TryParseExact(segments[0], "N", out userId)) return false;
+        if (segments.Length == 4)
+        {
+            returnPath = SanitizeReturnPath(segments[3]);
+        }
         if (!long.TryParse(segments[1], out var expiryUnix) || DateTimeOffset.FromUnixTimeSeconds(expiryUnix) < DateTimeOffset.UtcNow) return false;
         return true;
     }
 
-    private string SignState(Guid userId)
+    public static string SanitizeReturnPath(string? returnPath)
     {
-        var payload = $"{userId:N}|{DateTimeOffset.UtcNow.Add(StateLifetime).ToUnixTimeSeconds()}|{Guid.NewGuid():N}";
+        if (string.IsNullOrWhiteSpace(returnPath)) return "/company/meetings";
+        var trimmed = returnPath.Trim();
+        if (trimmed.StartsWith("//", StringComparison.Ordinal) ||
+            trimmed.Contains('\\', StringComparison.Ordinal) ||
+            trimmed.Contains('?', StringComparison.Ordinal) ||
+            trimmed.Contains('#', StringComparison.Ordinal) ||
+            trimmed.Any(char.IsControl))
+        {
+            return "/company/meetings";
+        }
+
+        return trimmed.StartsWith("/company/", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.StartsWith("/lecturer/", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.StartsWith("/student/", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.StartsWith("/admin/", StringComparison.OrdinalIgnoreCase)
+            ? trimmed
+            : "/company/meetings";
+    }
+
+    public static string ProtectToken(string plaintext, string keyMaterial)
+    {
+        if (string.IsNullOrWhiteSpace(plaintext)) return string.Empty;
+        var key = DeriveEncryptionKey(keyMaterial);
+        var nonce = RandomNumberGenerator.GetBytes(AesGcm.NonceByteSizes.MaxSize);
+        var plaintextBytes = Encoding.UTF8.GetBytes(plaintext);
+        var ciphertext = new byte[plaintextBytes.Length];
+        var tag = new byte[AesGcm.TagByteSizes.MaxSize];
+        using var aes = new AesGcm(key, AesGcm.TagByteSizes.MaxSize);
+        aes.Encrypt(nonce, plaintextBytes, ciphertext, tag);
+
+        var combined = new byte[nonce.Length + tag.Length + ciphertext.Length];
+        Buffer.BlockCopy(nonce, 0, combined, 0, nonce.Length);
+        Buffer.BlockCopy(tag, 0, combined, nonce.Length, tag.Length);
+        Buffer.BlockCopy(ciphertext, 0, combined, nonce.Length + tag.Length, ciphertext.Length);
+        return EncryptedTokenPrefix + Convert.ToBase64String(combined);
+    }
+
+    public static string UnprotectToken(string stored, string keyMaterial)
+    {
+        if (string.IsNullOrWhiteSpace(stored)) return string.Empty;
+        if (!stored.StartsWith(EncryptedTokenPrefix, StringComparison.Ordinal))
+        {
+            return stored;
+        }
+
+        var combined = Convert.FromBase64String(stored[EncryptedTokenPrefix.Length..]);
+        var nonceSize = AesGcm.NonceByteSizes.MaxSize;
+        var tagSize = AesGcm.TagByteSizes.MaxSize;
+        if (combined.Length <= nonceSize + tagSize)
+        {
+            throw new CryptographicException("Encrypted Google Calendar token payload is truncated.");
+        }
+
+        var nonce = combined.AsSpan(0, nonceSize);
+        var tag = combined.AsSpan(nonceSize, tagSize);
+        var ciphertext = combined.AsSpan(nonceSize + tagSize);
+        var plaintext = new byte[ciphertext.Length];
+        var key = DeriveEncryptionKey(keyMaterial);
+        using var aes = new AesGcm(key, tagSize);
+        aes.Decrypt(nonce, ciphertext, tag, plaintext);
+        return Encoding.UTF8.GetString(plaintext);
+    }
+
+    private string ProtectRefreshToken(string plaintext) => ProtectToken(plaintext, _encryptionKeyMaterial);
+
+    private string UnprotectRefreshToken(string stored) => UnprotectToken(stored, _encryptionKeyMaterial);
+
+    private static byte[] DeriveEncryptionKey(string keyMaterial) =>
+        HKDF.DeriveKey(HashAlgorithmName.SHA256, Encoding.UTF8.GetBytes(keyMaterial), 32, info: HkdfInfo);
+
+    private string SignState(Guid userId, string? returnPath)
+    {
+        var safeReturnPath = SanitizeReturnPath(returnPath);
+        var payload = $"{userId:N}|{DateTimeOffset.UtcNow.Add(StateLifetime).ToUnixTimeSeconds()}|{Guid.NewGuid():N}|{safeReturnPath}";
         var payloadBase64Url = Base64UrlEncode(Encoding.UTF8.GetBytes(payload));
         var signatureBase64Url = Base64UrlEncode(ComputeSignature(payload, _stateKey));
         return $"{payloadBase64Url}.{signatureBase64Url}";

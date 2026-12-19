@@ -15,7 +15,8 @@ public sealed class FilesController(
     IFileStorage fileStorage,
     IFileService fileService,
     ICurrentUser currentUser,
-    ISignedMediaUrlService signedMediaUrlService) : ControllerBase
+    ISignedMediaUrlService signedMediaUrlService,
+    IWebHostEnvironment environment) : ControllerBase
 {
     /// <summary>
     /// Lấy danh sách files từ S3/Filebase bucket hoặc thông tin chi tiết một file nếu truyền key.
@@ -74,7 +75,7 @@ public sealed class FilesController(
         }
 
         var cleanKey = key.TrimStart('/').Replace('\\', '/');
-        if (cleanKey.Contains("..", StringComparison.Ordinal))
+        if (!TryNormalizeUploadKey(key, out _))
         {
             return BadRequest(new { message = "Key không hợp lệ." });
         }
@@ -97,35 +98,14 @@ public sealed class FilesController(
             Response.Headers.CacheControl = "private, max-age=3600";
         }
 
-        var webRoot = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "wwwroot"));
-        var normalizedRel = cleanKey.StartsWith("uploads/", StringComparison.OrdinalIgnoreCase)
-            ? cleanKey
-            : $"uploads/{cleanKey}";
-        var candidatePath = Path.GetFullPath(Path.Combine(webRoot, normalizedRel));
+        if (TryResolveSafeUploadPath(cleanKey, out var candidatePath, out var isInvalidPath))
+        {
+            return ServeSafePhysicalFile(candidatePath);
+        }
 
-        if (!candidatePath.StartsWith(webRoot, StringComparison.OrdinalIgnoreCase))
+        if (isInvalidPath)
         {
             return BadRequest(new { message = "Key không hợp lệ." });
-        }
-
-        if (!System.IO.File.Exists(candidatePath))
-        {
-            var baseRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "wwwroot"));
-            var altPath = Path.GetFullPath(Path.Combine(baseRoot, normalizedRel));
-            if (altPath.StartsWith(baseRoot, StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(altPath))
-            {
-                candidatePath = altPath;
-            }
-        }
-
-        if (System.IO.File.Exists(candidatePath))
-        {
-            var provider = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
-            if (!provider.TryGetContentType(candidatePath, out var contentType))
-            {
-                contentType = "application/octet-stream";
-            }
-            return PhysicalFile(candidatePath, contentType, enableRangeProcessing: true);
         }
 
         try
@@ -161,7 +141,7 @@ public sealed class FilesController(
         if (!string.IsNullOrWhiteSpace(customKey))
         {
             var trimmedCustom = customKey.TrimStart('/').Replace('\\', '/');
-            if (trimmedCustom.Contains("..", StringComparison.Ordinal))
+            if (!DirectFileUploadPolicy.IsSafeStorageKey(trimmedCustom))
             {
                 return BadRequest(new { message = "Key không hợp lệ." });
             }
@@ -172,17 +152,48 @@ public sealed class FilesController(
             }
         }
 
-        var extension = Path.GetExtension(file.FileName);
-        var baseName = Path.GetFileNameWithoutExtension(file.FileName);
+        var originalFileName = Path.GetFileName(file.FileName);
+        var normalizedCustomKey = string.IsNullOrWhiteSpace(customKey)
+            ? null
+            : customKey.TrimStart('/').Replace('\\', '/');
+
+        if (!DirectFileUploadPolicy.TryValidateMetadata(originalFileName, normalizedCustomKey, file.Length, out var canonicalContentType, out var validationError))
+        {
+            return BadRequest(new { message = validationError ?? "Tệp tải lên không hợp lệ." });
+        }
+
+        var extension = Path.GetExtension(originalFileName).ToLowerInvariant();
+        var headerBuffer = new byte[512];
+        await using (var peekStream = file.OpenReadStream())
+        {
+            var totalRead = 0;
+            while (totalRead < headerBuffer.Length)
+            {
+                var read = await peekStream.ReadAsync(headerBuffer.AsMemory(totalRead, headerBuffer.Length - totalRead), cancellationToken);
+                if (read == 0) break;
+                totalRead += read;
+            }
+
+            if (!DirectFileUploadPolicy.TryValidateSignature(extension, headerBuffer.AsSpan(0, totalRead)))
+            {
+                return BadRequest(new { message = "Nội dung tệp không khớp với định dạng hoặc không hợp lệ." });
+            }
+        }
+
+        var baseName = Path.GetFileNameWithoutExtension(originalFileName);
         var safeName = Regex.Replace(baseName, @"[^a-zA-Z0-9_\-\.]", "_");
-        var storageKey = string.IsNullOrWhiteSpace(customKey)
-            ? $"uploads/{DateTime.UtcNow:yyyyMMdd_HHmmss}_{Guid.NewGuid().ToString("N")[..6]}_{safeName}{extension}"
-            : customKey.TrimStart('/');
+        if (string.IsNullOrWhiteSpace(safeName))
+        {
+            safeName = "file";
+        }
+
+        var storageKey = normalizedCustomKey
+            ?? $"uploads/{DateTime.UtcNow:yyyyMMdd_HHmmss}_{Guid.NewGuid().ToString("N")[..6]}_{safeName}{extension}";
 
         try
         {
             await using var stream = file.OpenReadStream();
-            var upload = await fileService.UploadDirectAsync(currentUser.UserId, Path.GetFileName(file.FileName), storageKey, file.ContentType, file.Length, stream, cancellationToken);
+            var upload = await fileService.UploadDirectAsync(currentUser.UserId, originalFileName, storageKey, canonicalContentType, file.Length, stream, cancellationToken);
             if (upload is null)
             {
                 return Conflict(new { message = "File key already exists or file metadata is invalid." });
@@ -196,9 +207,9 @@ public sealed class FilesController(
                 message = "File tải lên thành công!",
                 key = storageKey,
                 fileRecordId = upload.File.Id,
-                fileName = file.FileName,
+                fileName = originalFileName,
                 size = file.Length,
-                contentType = file.ContentType,
+                contentType = canonicalContentType,
                 directUrl = viewUrl,
                 proxyUrl,
                 downloadUrl = upload.DownloadUrl.ToString()
@@ -271,8 +282,8 @@ public sealed class FilesController(
     {
         var targetKey = key ?? queryKey;
         if (string.IsNullOrWhiteSpace(targetKey)) return BadRequest();
-        var cleanKey = targetKey.TrimStart('/').Replace('\\', '/');
-        if (cleanKey.Contains("..", StringComparison.Ordinal))
+
+        if (!TryNormalizeUploadKey(targetKey, out var cleanKey))
         {
             return BadRequest(new { message = "Key không hợp lệ." });
         }
@@ -281,23 +292,118 @@ public sealed class FilesController(
         {
             return StatusCode(StatusCodes.Status403Forbidden, new { message = "Tệp riêng tư yêu cầu URL có chữ ký hợp lệ." });
         }
-        var webRoot = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
-        var filePath = Path.Combine(webRoot, "uploads", cleanKey);
-        if (!System.IO.File.Exists(filePath))
+
+        if (!TryResolveSafeUploadPath(cleanKey, out var resolvedPath, out var isInvalidPath))
         {
-            filePath = Path.Combine(AppContext.BaseDirectory, "wwwroot", "uploads", cleanKey);
-            if (!System.IO.File.Exists(filePath))
+            return isInvalidPath
+                ? BadRequest(new { message = "Key không hợp lệ." })
+                : NotFound(new { message = "Không tìm thấy file trên máy chủ." });
+        }
+
+        return ServeSafePhysicalFile(resolvedPath);
+    }
+
+    private static bool TryNormalizeUploadKey(string rawKey, out string normalizedKey)
+    {
+        normalizedKey = string.Empty;
+        if (string.IsNullOrWhiteSpace(rawKey) || rawKey.Length > 300)
+        {
+            return false;
+        }
+
+        if (rawKey.IndexOf('\0') >= 0 ||
+            rawKey.Contains(':') ||
+            rawKey.Contains("..", StringComparison.Ordinal) ||
+            Path.IsPathRooted(rawKey))
+        {
+            return false;
+        }
+
+        var clean = rawKey.Trim().TrimStart('/').Replace('\\', '/');
+        if (clean.Length == 0 ||
+            clean.Contains(':') ||
+            clean.Contains("..", StringComparison.Ordinal) ||
+            Path.IsPathRooted(clean))
+        {
+            return false;
+        }
+
+        var segments = clean.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0 || segments.Any(segment => segment is "." or ".."))
+        {
+            return false;
+        }
+
+        normalizedKey = clean;
+        return true;
+    }
+
+    private bool TryResolveSafeUploadPath(string cleanKey, out string resolvedFullPath, out bool isInvalidKey)
+    {
+        resolvedFullPath = string.Empty;
+        isInvalidKey = false;
+
+        var relativeInsideUploads = cleanKey.StartsWith("uploads/", StringComparison.OrdinalIgnoreCase)
+            ? cleanKey["uploads/".Length..]
+            : cleanKey;
+
+        if (string.IsNullOrWhiteSpace(relativeInsideUploads) ||
+            relativeInsideUploads.Contains(':') ||
+            Path.IsPathRooted(relativeInsideUploads))
+        {
+            isInvalidKey = true;
+            return false;
+        }
+
+        var relativeOsPath = relativeInsideUploads.Replace('/', Path.DirectorySeparatorChar);
+        var webRoots = new[]
+        {
+            environment.WebRootPath,
+            Path.Combine(Directory.GetCurrentDirectory(), "wwwroot"),
+            Path.Combine(AppContext.BaseDirectory, "wwwroot"),
+        };
+
+        foreach (var webRoot in webRoots.Where(r => !string.IsNullOrWhiteSpace(r)).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var uploadsRoot = Path.GetFullPath(Path.Combine(webRoot, "uploads"));
+            var uploadsRootWithSep = uploadsRoot.EndsWith(Path.DirectorySeparatorChar)
+                ? uploadsRoot
+                : uploadsRoot + Path.DirectorySeparatorChar;
+            var candidate = Path.GetFullPath(Path.Combine(uploadsRoot, relativeOsPath));
+
+            if (!candidate.StartsWith(uploadsRootWithSep, StringComparison.OrdinalIgnoreCase))
             {
-                return NotFound(new { message = "Không tìm thấy file trên máy chủ." });
+                isInvalidKey = true;
+                return false;
+            }
+
+            if (System.IO.File.Exists(candidate))
+            {
+                resolvedFullPath = candidate;
+                return true;
             }
         }
 
-        var provider = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
-        if (!provider.TryGetContentType(filePath, out var contentType))
+        return false;
+    }
+
+    private IActionResult ServeSafePhysicalFile(string resolvedFullPath)
+    {
+        var extension = Path.GetExtension(resolvedFullPath);
+        if (!DirectFileUploadPolicy.TryGetMimeType(extension, out var contentType))
         {
-            contentType = "application/octet-stream";
+            return NotFound(new { message = "Không tìm thấy file trên máy chủ." });
         }
-        return PhysicalFile(Path.GetFullPath(filePath), contentType, enableRangeProcessing: true);
+
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        if (!DirectFileUploadPolicy.IsSafeInlineContentType(contentType))
+        {
+            var safeFileName = Path.GetFileName(resolvedFullPath).Replace("\"", string.Empty);
+            Response.Headers["Content-Disposition"] = $"attachment; filename=\"{safeFileName}\"";
+            Response.Headers["Content-Security-Policy"] = "default-src 'none'; sandbox";
+        }
+
+        return PhysicalFile(resolvedFullPath, contentType, enableRangeProcessing: true);
     }
 
     // =========================================================================

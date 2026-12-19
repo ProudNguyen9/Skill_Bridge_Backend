@@ -1,4 +1,6 @@
 using System.ComponentModel.DataAnnotations;
+using DNTU.SkillBridge.Application.Common.Options;
+using Microsoft.Extensions.Options;
 
 namespace DNTU.SkillBridge.Application.Authentication;
 
@@ -40,9 +42,12 @@ public sealed class RegisterRequest : IValidatableObject
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
+        var authOptions = validationContext.GetService(typeof(IOptions<AuthenticationOptions>)) as IOptions<AuthenticationOptions>;
+        var allowLocalTestDomain = authOptions?.Value.AllowLocalTestDomain == true;
+
         if (AccountType == RegistrationAccountType.Student)
         {
-            if (!IsCampusEmail())
+            if (!IsCampusEmail(allowLocalTestDomain))
             {
                 yield return new ValidationResult(
                     "Sinh viên cần đăng ký bằng email @dntu.edu.vn.",
@@ -58,7 +63,7 @@ public sealed class RegisterRequest : IValidatableObject
         }
         else if (AccountType == RegistrationAccountType.Lecturer)
         {
-            if (!IsCampusEmail())
+            if (!IsCampusEmail(allowLocalTestDomain))
             {
                 yield return new ValidationResult(
                     "Giảng viên cần đăng ký bằng email @dntu.edu.vn.",
@@ -94,10 +99,10 @@ public sealed class RegisterRequest : IValidatableObject
         }
     }
 
-    private bool IsCampusEmail() =>
+    private bool IsCampusEmail(bool allowLocalTestDomain) =>
         !string.IsNullOrWhiteSpace(Email) &&
         (Email.Trim().EndsWith("@dntu.edu.vn", StringComparison.OrdinalIgnoreCase) ||
-         Email.Trim().EndsWith("@skillbridge.local", StringComparison.OrdinalIgnoreCase));
+         (allowLocalTestDomain && Email.Trim().EndsWith("@skillbridge.local", StringComparison.OrdinalIgnoreCase)));
 }
 
 public sealed class LoginRequest
@@ -108,6 +113,8 @@ public sealed class LoginRequest
 
     [Required, StringLength(128)]
     public string Password { get; init; } = string.Empty;
+
+    public bool RememberMe { get; init; } = true;
 }
 
 public sealed class GoogleLoginRequest
@@ -118,7 +125,7 @@ public sealed class GoogleLoginRequest
     public RegistrationAccountType? TargetRole { get; init; }
 }
 
-public sealed record GoogleIdentity(string Subject, string Email, string DisplayName);
+public sealed record GoogleIdentity(string Subject, string Email, string DisplayName, bool IsDevToken = false);
 
 public sealed class RefreshRequest
 {

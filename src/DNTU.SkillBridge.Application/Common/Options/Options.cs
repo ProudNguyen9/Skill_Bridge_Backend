@@ -116,6 +116,9 @@ public sealed class GoogleCalendarOptions
     /// <summary>Signing material for the OAuth anti-CSRF state value; falls back to the JWT signing key when empty.</summary>
     public string? StateSigningKey { get; init; }
 
+    /// <summary>Optional encryption key for protecting stored Google refresh tokens; falls back to StateSigningKey/Jwt:SigningKey.</summary>
+    public string? TokenEncryptionKey { get; init; }
+
     public bool IsConfigured => !string.IsNullOrWhiteSpace(ClientId) && !string.IsNullOrWhiteSpace(ClientSecret);
 }
 
@@ -171,10 +174,19 @@ public sealed class QuartzOptions
 {
     public const string SectionName = "Quartz";
 
-    public bool Enabled { get; init; }
+    public bool Enabled { get; init; } = true;
 
     [Range(1, 1440)]
     public int FileCleanupIntervalMinutes { get; init; } = 15;
+}
+
+public sealed class AuthenticationOptions
+{
+    public const string SectionName = "Authentication";
+
+    public bool SeedTestAccounts { get; set; }
+    public bool AllowDevGoogleToken { get; set; }
+    public bool AllowLocalTestDomain { get; set; }
 }
 
 public sealed class CatalogOptions
