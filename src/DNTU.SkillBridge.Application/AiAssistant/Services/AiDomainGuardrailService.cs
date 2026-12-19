@@ -91,7 +91,7 @@ public sealed partial class AiDomainGuardrailService
                 }
             }
         }
-        catch
+        catch (JsonException)
         {
             // Bỏ qua nếu JSON cấu hình admin chưa chuẩn.
         }

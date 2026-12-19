@@ -2,12 +2,16 @@ using DNTU.SkillBridge.Application.AiAssistant;
 using DNTU.SkillBridge.Application.AiAssistant.Abstractions;
 using DNTU.SkillBridge.Domain.AiAssistant;
 using DNTU.SkillBridge.Infrastructure.Persistence;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace DNTU.SkillBridge.Infrastructure.Repositories;
 
 public sealed class AiAssistantRepository(AppDbContext dbContext) : IAiAssistantRepository
 {
+    public Task<AiSystemConfig?> GetSystemConfigAsync(CancellationToken cancellationToken) =>
+        dbContext.AiSystemConfigs.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
+
     public async Task<AiSystemConfig> GetOrCreateSystemConfigAsync(CancellationToken cancellationToken)
     {
         var config = await dbContext.AiSystemConfigs.FirstOrDefaultAsync(cancellationToken);
@@ -15,8 +19,17 @@ public sealed class AiAssistantRepository(AppDbContext dbContext) : IAiAssistant
 
         config = AiSystemConfig.CreateDefault();
         dbContext.AiSystemConfigs.Add(config);
-        await dbContext.SaveChangesAsync(cancellationToken);
-        return config;
+        try
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+            return config;
+        }
+        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        {
+            dbContext.Entry(config).State = EntityState.Detached;
+            return await dbContext.AiSystemConfigs.FirstOrDefaultAsync(cancellationToken)
+                   ?? AiSystemConfig.CreateDefault();
+        }
     }
 
     public async Task<IReadOnlyList<AiApiKey>> ListApiKeysAsync(bool activeOnly, CancellationToken cancellationToken)
@@ -58,15 +71,40 @@ public sealed class AiAssistantRepository(AppDbContext dbContext) : IAiAssistant
 
     public void RemoveModelProfile(AiModelProfile profile) => dbContext.AiModelProfiles.Remove(profile);
 
+    public Task<UserAiPreference?> GetUserPreferenceAsync(Guid userId, CancellationToken cancellationToken) =>
+        dbContext.UserAiPreferences.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == userId, cancellationToken);
+
+    public Task<bool> UserExistsAsync(Guid userId, CancellationToken cancellationToken) =>
+        dbContext.Users.AsNoTracking().AnyAsync(u => u.Id == userId, cancellationToken);
+
     public async Task<UserAiPreference> GetOrCreateUserPreferenceAsync(Guid userId, CancellationToken cancellationToken)
     {
         var pref = await dbContext.UserAiPreferences.FirstOrDefaultAsync(x => x.UserId == userId, cancellationToken);
         if (pref is not null) return pref;
 
+        if (!await dbContext.Users.AsNoTracking().AnyAsync(u => u.Id == userId, cancellationToken))
+        {
+            throw new UnauthorizedAccessException("Tài khoản không tồn tại hoặc phiên đăng nhập đã hết hiệu lực.");
+        }
+
         pref = new UserAiPreference(userId);
         dbContext.UserAiPreferences.Add(pref);
-        await dbContext.SaveChangesAsync(cancellationToken);
-        return pref;
+        try
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+            return pref;
+        }
+        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        {
+            dbContext.Entry(pref).State = EntityState.Detached;
+            return await dbContext.UserAiPreferences.FirstOrDefaultAsync(x => x.UserId == userId, cancellationToken)
+                   ?? throw new InvalidOperationException("Không thể tải tùy chọn trợ lý AI của người dùng.");
+        }
+        catch (DbUpdateException ex) when (IsForeignKeyViolation(ex))
+        {
+            dbContext.Entry(pref).State = EntityState.Detached;
+            throw new UnauthorizedAccessException("Tài khoản không tồn tại hoặc phiên đăng nhập đã hết hiệu lực.", ex);
+        }
     }
 
     public async Task<IReadOnlyList<AiChatSession>> ListUserSessionsAsync(Guid userId, int take, CancellationToken cancellationToken) =>
@@ -288,5 +326,23 @@ public sealed class AiAssistantRepository(AppDbContext dbContext) : IAiAssistant
         {
             return false;
         }
+    }
+
+    private static bool IsUniqueConstraintViolation(DbUpdateException ex) =>
+        FindSqlException(ex)?.Number is 2601 or 2627;
+
+    private static bool IsForeignKeyViolation(DbUpdateException ex) =>
+        FindSqlException(ex)?.Number == 547;
+
+    private static SqlException? FindSqlException(Exception ex)
+    {
+        for (Exception? current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is SqlException sqlEx)
+            {
+                return sqlEx;
+            }
+        }
+        return null;
     }
 }

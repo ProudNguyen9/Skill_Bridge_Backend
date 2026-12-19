@@ -16,6 +16,7 @@ using DNTU.SkillBridge.Domain.Administration;
 using DNTU.SkillBridge.Domain.AiAssistant;
 using DNTU.SkillBridge.Domain.Identity;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 
 namespace DNTU.SkillBridge.Application.AiAssistant.Services;
 
@@ -39,6 +40,7 @@ public sealed record AiAgentRunPrepareOutcome(
 public interface IAiOrchestratorService
 {
     Task<AiBootstrapResponse> GetBootstrapAsync(ICurrentUser currentUser, CancellationToken cancellationToken);
+    Task<bool> CanGuestUploadAttachmentAsync(CancellationToken cancellationToken);
     Task<UserAiPreferenceResponse> GetPreferencesAsync(Guid userId, CancellationToken cancellationToken);
     Task<UserAiPreferenceResponse> UpdatePreferencesAsync(Guid userId, UpdateUserAiPreferenceRequest request, CancellationToken cancellationToken);
 
@@ -100,7 +102,8 @@ public sealed class AiOrchestratorService(
     IChatService chatService,
     IConfiguration configuration,
     IAiAttachmentReader? attachmentReader = null,
-    ISignedMediaUrlService? signedMediaUrlService = null) : IAiOrchestratorService
+    ISignedMediaUrlService? signedMediaUrlService = null,
+    ILogger<AiOrchestratorService>? logger = null) : IAiOrchestratorService
 {
     private static readonly JsonSerializerOptions CamelJson = new()
     {
@@ -113,13 +116,13 @@ public sealed class AiOrchestratorService(
 
     public async Task<AiBootstrapResponse> GetBootstrapAsync(ICurrentUser currentUser, CancellationToken cancellationToken)
     {
-        var config = await aiRepository.GetOrCreateSystemConfigAsync(cancellationToken);
+        var config = await aiRepository.GetSystemConfigAsync(cancellationToken) ?? AiSystemConfig.CreateDefault();
         var models = await aiRepository.ListModelProfilesAsync(enabledOnly: true, cancellationToken);
         var activeKeys = await aiRepository.ListApiKeysAsync(activeOnly: true, cancellationToken);
         var now = DateTimeOffset.UtcNow;
         var hasAnyKey = models.Any(m => HasProviderKey(m.Provider, activeKeys, now));
         var prefs = currentUser.IsAuthenticated && currentUser.UserId.HasValue
-            ? await aiRepository.GetOrCreateUserPreferenceAsync(currentUser.UserId.Value, cancellationToken)
+            ? await aiRepository.GetUserPreferenceAsync(currentUser.UserId.Value, cancellationToken)
             : null;
 
         var actorRole = ResolveActorRole(currentUser);
@@ -155,9 +158,15 @@ public sealed class AiOrchestratorService(
             config.AgentRunTokenBudget);
     }
 
+    public async Task<bool> CanGuestUploadAttachmentAsync(CancellationToken cancellationToken)
+    {
+        var config = await aiRepository.GetSystemConfigAsync(cancellationToken) ?? AiSystemConfig.CreateDefault();
+        return config.IsEnabled && config.AllowGuestAccess;
+    }
+
     public async Task<UserAiPreferenceResponse> GetPreferencesAsync(Guid userId, CancellationToken cancellationToken)
     {
-        var pref = await aiRepository.GetOrCreateUserPreferenceAsync(userId, cancellationToken);
+        var pref = await aiRepository.GetUserPreferenceAsync(userId, cancellationToken);
         return MapPrefs(pref);
     }
 
@@ -295,11 +304,11 @@ public sealed class AiOrchestratorService(
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var sw = Stopwatch.StartNew();
-        var config = await aiRepository.GetOrCreateSystemConfigAsync(cancellationToken);
+        var config = await aiRepository.GetSystemConfigAsync(cancellationToken) ?? AiSystemConfig.CreateDefault();
 
         var actorRole = ResolveActorRole(currentUser);
         var userPrefs = currentUser.IsAuthenticated && currentUser.UserId.HasValue
-            ? await aiRepository.GetOrCreateUserPreferenceAsync(currentUser.UserId.Value, cancellationToken)
+            ? await aiRepository.GetUserPreferenceAsync(currentUser.UserId.Value, cancellationToken)
             : null;
 
         if (!config.IsEnabled)
@@ -607,7 +616,7 @@ public sealed class AiOrchestratorService(
             yield break;
         }
 
-        var config = await aiRepository.GetOrCreateSystemConfigAsync(cancellationToken);
+        var config = await aiRepository.GetSystemConfigAsync(cancellationToken) ?? AiSystemConfig.CreateDefault();
         if (!config.IsEnabled)
         {
             run.MarkCancelled("Hệ thống AI đang tạm bảo trì.");
@@ -617,7 +626,7 @@ public sealed class AiOrchestratorService(
         }
 
         var actorRole = ResolveActorRole(currentUser);
-        var userPrefs = await aiRepository.GetOrCreateUserPreferenceAsync(currentUser.UserId.Value, cancellationToken);
+        var userPrefs = await aiRepository.GetUserPreferenceAsync(currentUser.UserId.Value, cancellationToken);
         var model = run.ModelProfileId.HasValue
             ? await aiRepository.GetModelProfileAsync(run.ModelProfileId.Value, cancellationToken)
             : null;
@@ -1329,9 +1338,9 @@ public sealed class AiOrchestratorService(
 
                     await aiRepository.TrySaveChangesAsync(cleanupCts.Token);
                 }
-                catch
+                catch (Exception ex)
                 {
-                    // Best-effort cleanup on client disconnect; swallow cancellation/IO faults cleanly.
+                    logger?.LogDebug(ex, "Best-effort cleanup after client disconnect failed.");
                 }
             }
         }
@@ -1345,7 +1354,7 @@ public sealed class AiOrchestratorService(
         CancellationToken cancellationToken)
     {
         var sw = Stopwatch.StartNew();
-        var config = await aiRepository.GetOrCreateSystemConfigAsync(cancellationToken);
+        var config = await aiRepository.GetSystemConfigAsync(cancellationToken) ?? AiSystemConfig.CreateDefault();
         if (!config.IsEnabled)
         {
             throw new InvalidOperationException("Trợ lý AI hiện đang tạm bảo trì theo cấu hình quản trị viên.");
@@ -1353,7 +1362,7 @@ public sealed class AiOrchestratorService(
 
         var actorRole = ResolveActorRole(currentUser);
         var userPrefs = currentUser.UserId.HasValue
-            ? await aiRepository.GetOrCreateUserPreferenceAsync(currentUser.UserId.Value, cancellationToken)
+            ? await aiRepository.GetUserPreferenceAsync(currentUser.UserId.Value, cancellationToken)
             : null;
 
         var quotaMessage = await CheckQuotaAsync(config, currentUser, null, actorRole, cancellationToken);
@@ -1542,7 +1551,7 @@ public sealed class AiOrchestratorService(
 
     public async Task<AiProactiveNudgeResponse?> GetProactiveNudgeAsync(ICurrentUser currentUser, string? route, CancellationToken cancellationToken)
     {
-        var config = await aiRepository.GetOrCreateSystemConfigAsync(cancellationToken);
+        var config = await aiRepository.GetSystemConfigAsync(cancellationToken) ?? AiSystemConfig.CreateDefault();
         if (!config.IsEnabled || !config.ProactiveNudgesEnabled) return null;
 
         if (!currentUser.IsAuthenticated)
@@ -1574,8 +1583,8 @@ public sealed class AiOrchestratorService(
         }
 
         var userId = currentUser.UserId!.Value;
-        var prefs = await aiRepository.GetOrCreateUserPreferenceAsync(userId, cancellationToken);
-        if (prefs.ProactiveFrequency == AiProactiveFrequency.OFF) return null;
+        var prefs = await aiRepository.GetUserPreferenceAsync(userId, cancellationToken);
+        if (prefs?.ProactiveFrequency == AiProactiveFrequency.OFF) return null;
 
         var unread = await notificationService.UnreadCountAsync(userId, excludeChatMessages: false, cancellationToken);
         if (unread >= 3)
@@ -1881,7 +1890,7 @@ public sealed class AiOrchestratorService(
         return turns;
     }
 
-    private static string TryExtractReadablePdfText(string base64, int maxChars)
+    private string TryExtractReadablePdfText(string base64, int maxChars)
     {
         try
         {
@@ -1906,8 +1915,9 @@ public sealed class AiOrchestratorService(
             var text = sb.ToString().Trim();
             return text.Length > maxChars ? text[..maxChars] : text;
         }
-        catch
+        catch (Exception ex) when (ex is FormatException or ArgumentException or InvalidOperationException)
         {
+            logger?.LogDebug(ex, "Failed to extract readable text from attachment bytes.");
             return string.Empty;
         }
     }
@@ -1971,7 +1981,7 @@ public sealed class AiOrchestratorService(
                 return Math.Max(5, val);
             }
         }
-        catch { }
+        catch (JsonException) { }
 
         return role switch
         {
@@ -1993,7 +2003,7 @@ public sealed class AiOrchestratorService(
                 return Math.Max(10000L, val);
             }
         }
-        catch { }
+        catch (JsonException) { }
 
         return role switch
         {
@@ -2137,7 +2147,7 @@ public sealed class AiOrchestratorService(
     {
         JsonElement diff;
         try { diff = JsonSerializer.Deserialize<JsonElement>(a.DiffPreviewJson); }
-        catch { diff = JsonSerializer.SerializeToElement(new { }); }
+        catch (JsonException) { diff = JsonSerializer.SerializeToElement(new { }); }
         return new AiPendingActionSummary(a.Id, a.ToolName, a.Title, a.Summary, a.RiskLevel, a.Status.ToString(), diff, a.ExpiresAt, a.AgentRunId);
     }
 
@@ -2219,20 +2229,20 @@ public sealed class AiOrchestratorService(
     {
         if (string.IsNullOrWhiteSpace(json)) return [];
         try { return JsonSerializer.Deserialize<List<LlmConversationTurn>>(json, CamelJson) ?? []; }
-        catch { return []; }
+        catch (JsonException) { return []; }
     }
 
     private static List<AiClientToolCallDto> DeserializePendingCalls(string? json)
     {
         if (string.IsNullOrWhiteSpace(json)) return [];
         try { return JsonSerializer.Deserialize<List<AiClientToolCallDto>>(json, CamelJson) ?? []; }
-        catch { return []; }
+        catch (JsonException) { return []; }
     }
 
     private static IReadOnlyCollection<T> ParseArray<T>(string? json)
     {
         if (string.IsNullOrWhiteSpace(json)) return [];
         try { return JsonSerializer.Deserialize<T[]>(json, CamelJson) ?? []; }
-        catch { return []; }
+        catch (JsonException) { return []; }
     }
 }

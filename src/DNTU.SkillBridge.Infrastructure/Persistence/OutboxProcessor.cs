@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Text.Json;
 using DNTU.SkillBridge.Application.Meetings;
 using DNTU.SkillBridge.Application.Notifications;
@@ -11,7 +12,10 @@ using Microsoft.Extensions.Logging;
 
 namespace DNTU.SkillBridge.Infrastructure.Persistence;
 
-public sealed class OutboxProcessor(IServiceScopeFactory scopeFactory, ILogger<OutboxProcessor> logger) : BackgroundService
+public sealed class OutboxProcessor(
+    IServiceScopeFactory scopeFactory,
+    ILogger<OutboxProcessor> logger,
+    IHttpClientFactory? httpClientFactory = null) : BackgroundService
 {
     // Nhắc deadline ứng tuyển: quét mỗi 30 phút (không scan mỗi vòng 5s cho đỡ nặng DB).
     private static DateTimeOffset? lastDeadlineScanAt;
@@ -40,7 +44,13 @@ public sealed class OutboxProcessor(IServiceScopeFactory scopeFactory, ILogger<O
                 if (message.Type == NotificationOutboxEvent.TypeName)
                 {
                     var notification = JsonSerializer.Deserialize<NotificationOutboxEvent>(message.PayloadJson) ?? throw new InvalidOperationException("Invalid notification outbox payload.");
-                    await hub.Clients.User(notification.UserId.ToString()).SendAsync("notifications.changed", new { notificationId = notification.NotificationId, change = "created" }, cancellationToken);
+                    var preference = await dbContext.NotificationPreferences.AsNoTracking()
+                        .FirstOrDefaultAsync(x => x.UserId == notification.UserId, cancellationToken);
+                    if (preference is null || preference.RealtimeEnabled)
+                    {
+                        await hub.Clients.User(notification.UserId.ToString()).SendAsync("notifications.changed", new { notificationId = notification.NotificationId, change = "created" }, cancellationToken);
+                        await DispatchExpoPushBestEffortAsync(notification, dbContext, httpClientFactory, logger, cancellationToken);
+                    }
                 }
                 else if (message.Type == "meeting.reminder.schedule")
                 {
@@ -178,8 +188,22 @@ public sealed class OutboxProcessor(IServiceScopeFactory scopeFactory, ILogger<O
         // Best-effort email — a failure must not fail the whole outbox batch.
         try
         {
-            var emails = recipients.Select(item => item.Email).Where(email => !string.IsNullOrWhiteSpace(email)).ToArray().AsReadOnly();
-            await meetingEmailSender.SendMeetingReminderAsync(emails, meeting.Title, meeting.StartAt, meeting.ExternalUrl, cancellationToken);
+            var recipientIds = recipients.Select(item => item.UserId).Distinct().ToArray();
+            var preferences = await dbContext.NotificationPreferences.AsNoTracking()
+                .Where(item => recipientIds.Contains(item.UserId))
+                .ToDictionaryAsync(item => item.UserId, cancellationToken);
+
+            var emails = recipients
+                .Where(item => !string.IsNullOrWhiteSpace(item.Email) &&
+                               (!preferences.TryGetValue(item.UserId, out var pref) || pref.EmailEnabled))
+                .Select(item => item.Email)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray()
+                .AsReadOnly();
+            if (emails.Count > 0)
+            {
+                await meetingEmailSender.SendMeetingReminderAsync(emails, meeting.Title, meeting.StartAt, meeting.ExternalUrl, cancellationToken);
+            }
         }
         catch (Exception exception)
         {
@@ -209,4 +233,82 @@ public sealed class OutboxProcessor(IServiceScopeFactory scopeFactory, ILogger<O
     }
 
     private sealed record AiReminderJob(Guid UserId, string Title, string? Note, string? Url, Guid? SourceNotificationId);
+    private sealed record ExpoPushTokenEntry(string Token, string? Platform);
+
+    private static async Task DispatchExpoPushBestEffortAsync(
+        NotificationOutboxEvent evt,
+        AppDbContext dbContext,
+        IHttpClientFactory? httpClientFactory,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        if (httpClientFactory is null) return;
+        try
+        {
+            var category = "mobile.push.u." + evt.UserId.ToString("N");
+            var setting = await dbContext.AdminPolicySettings.AsNoTracking()
+                .SingleOrDefaultAsync(x => x.Category == category, cancellationToken);
+            if (setting is null || string.IsNullOrWhiteSpace(setting.SettingsJson)) return;
+
+            var entries = JsonSerializer.Deserialize<List<ExpoPushTokenEntry>>(
+                setting.SettingsJson,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            var tokens = entries?
+                .Select(x => x.Token)
+                .Where(t => !string.IsNullOrWhiteSpace(t))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            if (tokens is null || tokens.Length == 0) return;
+
+            var entity = await dbContext.Notifications.AsNoTracking()
+                .SingleOrDefaultAsync(x => x.Id == evt.NotificationId, cancellationToken);
+            if (entity is null || entity.ReadAt is not null) return;
+
+            string? actionUrl = null;
+            if (!string.IsNullOrWhiteSpace(entity.PayloadJson))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(entity.PayloadJson);
+                    if (doc.RootElement.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String)
+                    {
+                        actionUrl = u.GetString();
+                    }
+                    else if (doc.RootElement.TryGetProperty("actionUrl", out var au) && au.ValueKind == JsonValueKind.String)
+                    {
+                        actionUrl = au.GetString();
+                    }
+                }
+                catch (JsonException)
+                {
+                    // Ignore non-JSON payloads
+                }
+            }
+
+            var messages = tokens.Select(token => new
+            {
+                to = token,
+                sound = "default",
+                title = "DNTU SkillBridge",
+                body = entity.Title,
+                data = new
+                {
+                    notificationId = entity.Id,
+                    type = entity.Type,
+                    actionUrl,
+                }
+            }).ToArray();
+
+            var client = httpClientFactory.CreateClient("ExpoPush");
+            using var response = await client.PostAsJsonAsync("https://exp.host/--/api/v2/push/send", messages, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                logger.LogWarning("Expo push notification request returned HTTP {Status} for user {UserId}.", (int)response.StatusCode, evt.UserId);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Best-effort Expo push dispatch failed for notification {NotificationId}.", evt.NotificationId);
+        }
+    }
 }

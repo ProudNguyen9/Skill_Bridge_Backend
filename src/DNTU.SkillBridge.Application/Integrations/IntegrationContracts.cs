@@ -32,7 +32,7 @@ public sealed record GoogleMeetLinkResponse(string MeetingUrl, string CalendarEv
 public interface IGoogleMeetLinkService
 {
     /// <summary>Builds the Google consent URL; the state parameter is HMAC-signed against tampering/replay.</summary>
-    string BuildAuthorizationUrl(Guid userId, string? redirectUriOverride = null);
+    string BuildAuthorizationUrl(Guid userId, string? redirectUriOverride = null, string? returnPath = null);
 
     /// <summary>Exchanges the OAuth code for tokens and stores the integration. Returns false when Google rejects the grant.</summary>
     Task<bool> CompleteAuthorizationAsync(Guid userId, string code, string? redirectUriOverride = null, CancellationToken cancellationToken = default);

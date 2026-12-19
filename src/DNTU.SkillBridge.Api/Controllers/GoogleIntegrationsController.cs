@@ -44,31 +44,36 @@ public sealed class GoogleIntegrationsController(
     [Authorize(Roles = "COMPANY,LECTURER")]
     [ProducesResponseType(typeof(ApiResponse<GoogleAuthUrlResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
-    public ActionResult<ApiResponse<GoogleAuthUrlResponse>> AuthUrl()
+    public ActionResult<ApiResponse<GoogleAuthUrlResponse>> AuthUrl([FromQuery] string? returnPath = null)
     {
         if (!calendarOptions.Value.IsConfigured) return NotConfigured();
-        var url = meetLinkService.BuildAuthorizationUrl(UserId);
+        var defaultPath = currentUser.Roles.Contains("LECTURER", StringComparer.OrdinalIgnoreCase) &&
+                          !currentUser.Roles.Contains("COMPANY", StringComparer.OrdinalIgnoreCase)
+            ? "/lecturer/schedule"
+            : "/company/meetings";
+        var url = meetLinkService.BuildAuthorizationUrl(UserId, returnPath: returnPath ?? defaultPath);
         return Ok(new ApiResponse<GoogleAuthUrlResponse>(new GoogleAuthUrlResponse(url, calendarOptions.Value.RedirectUri ?? string.Empty)));
     }
 
     /// <summary>Google redirects here after consent; exchanges the code and redirects back to the frontend.</summary>
     [HttpGet("callback")]
     [AllowAnonymous]
-    public async Task<IActionResult> Callback([FromQuery] string state, [FromQuery] string code, [FromQuery] string? error, CancellationToken cancellationToken)
+    public async Task<IActionResult> Callback([FromQuery] string? state, [FromQuery] string? code, [FromQuery] string? error, CancellationToken cancellationToken)
     {
         var frontendBase = appOptions.Value.FrontendBaseUrl.TrimEnd('/');
+        var stateValid = GoogleCalendarService.TryReadState(state ?? string.Empty, ResolveStateKey(), out var userId, out var returnPath);
         if (!string.IsNullOrWhiteSpace(error))
         {
-            return Redirect($"{frontendBase}/company/meetings?google=denied");
+            return Redirect($"{frontendBase}{returnPath}?google=denied");
         }
-        if (!GoogleCalendarService.TryReadState(state, ResolveStateKey(), out var userId))
+        if (!stateValid || string.IsNullOrWhiteSpace(code))
         {
             logger.LogWarning("Google OAuth callback rejected: invalid or expired state.");
-            return Redirect($"{frontendBase}/company/meetings?google=invalid_state");
+            return Redirect($"{frontendBase}{returnPath}?google=invalid_state");
         }
 
         var success = await meetLinkService.CompleteAuthorizationAsync(userId, code, cancellationToken: cancellationToken);
-        return Redirect($"{frontendBase}/company/meetings?google={(success ? "connected" : "failed")}");
+        return Redirect($"{frontendBase}{returnPath}?google={(success ? "connected" : "failed")}");
     }
 
     /// <summary>Creates a real Google Meet room via the connected Google account.</summary>

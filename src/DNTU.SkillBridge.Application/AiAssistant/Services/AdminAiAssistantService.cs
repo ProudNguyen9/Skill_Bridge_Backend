@@ -362,7 +362,7 @@ public sealed class AdminAiAssistantService(
         {
             blockedTopics = JsonSerializer.Deserialize<string[]>(config.BlockedTopicsJson) ?? [];
         }
-        catch
+        catch (JsonException)
         {
             blockedTopics = [];
         }

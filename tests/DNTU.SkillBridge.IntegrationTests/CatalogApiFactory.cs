@@ -43,6 +43,8 @@ public sealed class CatalogApiFactory : WebApplicationFactory<Program>, IAsyncLi
         // in the minimal hosting model used by Program.cs.
         builder.UseSetting("ConnectionStrings:Default", _connectionString);
         builder.UseSetting("Jwt:SigningKey", "integration-tests-signing-key-with-at-least-sixty-four-characters-0001");
+        builder.UseSetting("Authentication:AllowLocalTestDomain", "true");
+        builder.UseSetting("RateLimiting:DisableForTests", "true");
     }
 
     async Task IAsyncLifetime.InitializeAsync() => await InitializeAsyncCoreAsync();

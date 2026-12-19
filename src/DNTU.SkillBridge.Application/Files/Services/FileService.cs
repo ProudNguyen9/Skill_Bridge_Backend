@@ -32,24 +32,59 @@ public sealed class FileService(IFileRepository fileRepository, IFileStorage fil
 
     public async Task<DirectFileUploadResult?> UploadDirectAsync(Guid? userId, string fileName, string storageKey, string contentType, long sizeBytes, Stream content, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(fileName) || fileName.Length > 255 || string.IsNullOrWhiteSpace(storageKey) || storageKey.Length > 300 || string.IsNullOrWhiteSpace(contentType) || contentType.Length > 128 || sizeBytes <= 0 || sizeBytes > 50L * 1024 * 1024) return null;
-        if (await fileRepository.ExistsByStorageKeyAsync(storageKey, cancellationToken) || await fileStorage.GetMetadataAsync(storageKey, cancellationToken) is not null) return null;
-
-        var file = new FileRecord(userId, null, fileName, storageKey, contentType, sizeBytes, DateTimeOffset.UtcNow.AddHours(1));
-        fileRepository.Add(file);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
-
-        var directUrl = await fileStorage.DirectUploadAsync(storageKey, content, contentType, cancellationToken);
-        var metadata = await fileStorage.GetMetadataAsync(storageKey, cancellationToken);
-        if (metadata is null || metadata.Length != sizeBytes)
+        if (!DirectFileUploadPolicy.TryValidateMetadata(fileName, storageKey, sizeBytes, out var canonicalContentType, out _))
         {
-            throw new InvalidOperationException("Uploaded file metadata could not be verified.");
+            return null;
         }
 
-        file.Complete(metadata.ChecksumSha256, DateTimeOffset.UtcNow);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
-        var downloadUrl = await fileStorage.CreateDownloadUrlAsync(storageKey, TimeSpan.FromHours(24), cancellationToken);
-        return new DirectFileUploadResult(Map(file), directUrl, downloadUrl);
+        var extension = Path.GetExtension(fileName);
+        var headerBuffer = new byte[512];
+        var headerRead = await ReadPrefixAsync(content, headerBuffer, cancellationToken);
+        if (!DirectFileUploadPolicy.TryValidateSignature(extension, headerBuffer.AsSpan(0, headerRead)))
+        {
+            return null;
+        }
+
+        Stream uploadStream;
+        PrefixedReadStream? prefixedStream = null;
+        if (content.CanSeek)
+        {
+            content.Position = 0;
+            uploadStream = content;
+        }
+        else
+        {
+            prefixedStream = new PrefixedReadStream(headerBuffer, headerRead, content);
+            uploadStream = prefixedStream;
+        }
+
+        try
+        {
+            if (await fileRepository.ExistsByStorageKeyAsync(storageKey, cancellationToken) || await fileStorage.GetMetadataAsync(storageKey, cancellationToken) is not null) return null;
+
+            var file = new FileRecord(userId, null, fileName, storageKey, canonicalContentType, sizeBytes, DateTimeOffset.UtcNow.AddHours(1));
+            fileRepository.Add(file);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+
+            var directUrl = await fileStorage.DirectUploadAsync(storageKey, uploadStream, canonicalContentType, cancellationToken);
+            var metadata = await fileStorage.GetMetadataAsync(storageKey, cancellationToken);
+            if (metadata is null || metadata.Length != sizeBytes)
+            {
+                throw new InvalidOperationException("Uploaded file metadata could not be verified.");
+            }
+
+            file.Complete(metadata.ChecksumSha256, DateTimeOffset.UtcNow);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            var downloadUrl = await fileStorage.CreateDownloadUrlAsync(storageKey, TimeSpan.FromHours(24), cancellationToken);
+            return new DirectFileUploadResult(Map(file), directUrl, downloadUrl);
+        }
+        finally
+        {
+            if (prefixedStream is not null)
+            {
+                await prefixedStream.DisposeAsync();
+            }
+        }
     }
 
     public async Task<FileRecordResponse?> CompleteAsync(Guid userId, Guid fileId, CompleteFileUploadRequest request, CancellationToken cancellationToken)
@@ -129,6 +164,60 @@ public sealed class FileService(IFileRepository fileRepository, IFileStorage fil
         ".webp" => "image/webp",
         _ => string.Empty
     };
+
+    private static async Task<int> ReadPrefixAsync(Stream stream, byte[] buffer, CancellationToken cancellationToken)
+    {
+        var total = 0;
+        while (total < buffer.Length)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(total, buffer.Length - total), cancellationToken);
+            if (read == 0)
+            {
+                break;
+            }
+            total += read;
+        }
+        return total;
+    }
+
+    private sealed class PrefixedReadStream(byte[] prefix, int prefixLength, Stream inner) : Stream
+    {
+        private int _prefixOffset;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_prefixOffset < prefixLength)
+            {
+                var toCopy = Math.Min(count, prefixLength - _prefixOffset);
+                Buffer.BlockCopy(prefix, _prefixOffset, buffer, offset, toCopy);
+                _prefixOffset += toCopy;
+                return toCopy;
+            }
+            return inner.Read(buffer, offset, count);
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_prefixOffset < prefixLength)
+            {
+                var toCopy = Math.Min(buffer.Length, prefixLength - _prefixOffset);
+                prefix.AsMemory(_prefixOffset, toCopy).CopyTo(buffer);
+                _prefixOffset += toCopy;
+                return toCopy;
+            }
+            return await inner.ReadAsync(buffer, cancellationToken);
+        }
+    }
 
     private sealed record FilePolicy(long MaximumSizeBytes, IReadOnlyDictionary<string, FileSignature> Extensions);
 }

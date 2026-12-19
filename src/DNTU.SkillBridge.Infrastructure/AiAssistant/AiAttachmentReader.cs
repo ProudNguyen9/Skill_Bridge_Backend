@@ -2,13 +2,15 @@ using System.Text.RegularExpressions;
 using DNTU.SkillBridge.Application.AiAssistant.Abstractions;
 using DNTU.SkillBridge.Application.Files;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace DNTU.SkillBridge.Infrastructure.AiAssistant;
 
 public sealed partial class AiAttachmentReader(
     IWebHostEnvironment environment,
     IFileStorage fileStorage,
-    IHttpClientFactory httpClientFactory) : IAiAttachmentReader
+    IHttpClientFactory httpClientFactory,
+    ILogger<AiAttachmentReader>? logger = null) : IAiAttachmentReader
 {
     private const long MaxAttachmentBytes = 8 * 1024 * 1024;
 
@@ -105,8 +107,9 @@ public sealed partial class AiAttachmentReader(
             }
             return Convert.ToBase64String(ms.ToArray());
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            logger?.LogWarning(ex, "Failed to read AI attachment bytes from storage key {StorageKey}.", cleanKey);
             return null;
         }
     }

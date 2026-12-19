@@ -68,7 +68,8 @@ public static class DevelopmentTestAccountSeed
     public static async Task SeedAsync(
         AppDbContext dbContext,
         IPasswordHasher<User> passwordHasher,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool resetExistingPasswords = false)
     {
         var studentRole = await dbContext.Roles.SingleAsync(item => item.NormalizedName == RoleNames.Student, cancellationToken);
         var companyRole = await dbContext.Roles.SingleAsync(item => item.NormalizedName == RoleNames.Company, cancellationToken);
@@ -86,7 +87,7 @@ public static class DevelopmentTestAccountSeed
         var index = 1;
         foreach (var student in Students)
         {
-            var user = await EnsureUserAsync(dbContext, passwordHasher, student.Email, student.DisplayName, studentRole, cancellationToken);
+            var user = await EnsureUserAsync(dbContext, passwordHasher, student.Email, student.DisplayName, studentRole, cancellationToken, resetExistingPasswords);
             var profile = await dbContext.StudentProfiles.SingleOrDefaultAsync(item => item.UserId == user.Id, cancellationToken);
             if (profile is null)
             {
@@ -117,14 +118,14 @@ public static class DevelopmentTestAccountSeed
             index++;
         }
 
-        var admin = await EnsureUserAsync(dbContext, passwordHasher, AdminEmail, AdminDisplayName, adminRole, cancellationToken);
-        var superAdmin = await EnsureUserAsync(dbContext, passwordHasher, SuperAdminEmail, SuperAdminDisplayName, superAdminRole, cancellationToken);
+        var admin = await EnsureUserAsync(dbContext, passwordHasher, AdminEmail, AdminDisplayName, adminRole, cancellationToken, resetExistingPasswords);
+        var superAdmin = await EnsureUserAsync(dbContext, passwordHasher, SuperAdminEmail, SuperAdminDisplayName, superAdminRole, cancellationToken, resetExistingPasswords);
         _ = admin;
         _ = superAdmin;
 
         foreach (var lec in Lecturers)
         {
-            var lecturer = await EnsureUserAsync(dbContext, passwordHasher, lec.Email, lec.DisplayName, lecturerRole, cancellationToken);
+            var lecturer = await EnsureUserAsync(dbContext, passwordHasher, lec.Email, lec.DisplayName, lecturerRole, cancellationToken, resetExistingPasswords);
             var lecturerProfile = await dbContext.LecturerProfiles.SingleOrDefaultAsync(item => item.UserId == lecturer.Id, cancellationToken);
             if (lecturerProfile is null)
             {
@@ -152,7 +153,7 @@ public static class DevelopmentTestAccountSeed
 
         foreach (var companyAccount in Companies)
         {
-            var user = await EnsureUserAsync(dbContext, passwordHasher, companyAccount.Email, companyAccount.DisplayName, companyRole, cancellationToken);
+            var user = await EnsureUserAsync(dbContext, passwordHasher, companyAccount.Email, companyAccount.DisplayName, companyRole, cancellationToken, resetExistingPasswords);
             var member = await dbContext.CompanyMembers.SingleOrDefaultAsync(item => item.UserId == user.Id, cancellationToken);
 
             var company = await dbContext.Companies.SingleOrDefaultAsync(c => c.TaxCode == companyAccount.TaxCode || c.Slug == companyAccount.Slug, cancellationToken);
@@ -205,31 +206,36 @@ public static class DevelopmentTestAccountSeed
         await dbContext.SaveChangesAsync(cancellationToken);
     }
 
-    /// <summary>Tạo (nếu chưa có) user dev, reset mật khẩu về mức kiểm thử và đảm bảo role được gán.</summary>
+    /// <summary>Tạo (nếu chưa có) user dev, chỉ reset mật khẩu khi tạo mới hoặc được yêu cầu tường minh.</summary>
     private static async Task<User> EnsureUserAsync(
         AppDbContext dbContext,
         IPasswordHasher<User> passwordHasher,
         string email,
         string displayName,
         Role role,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool resetExistingPasswords)
     {
         var user = await dbContext.Users.SingleOrDefaultAsync(
             item => item.NormalizedEmail == email.ToUpperInvariant(),
             cancellationToken);
 
+        var isNew = false;
         if (user is null)
         {
             user = new User(email, displayName, string.Empty);
             dbContext.Users.Add(user);
+            isNew = true;
         }
         else
         {
             user.SetDisplayName(displayName);
         }
 
-        // These reserved development accounts intentionally reset to a known password on startup.
-        user.SetPasswordHash(passwordHasher.HashPassword(user, Password));
+        if (isNew || string.IsNullOrWhiteSpace(user.PasswordHash) || resetExistingPasswords)
+        {
+            user.SetPasswordHash(passwordHasher.HashPassword(user, Password));
+        }
         user.SetEmailVerified();
 
         var hasRole = await dbContext.UserRoles.AnyAsync(

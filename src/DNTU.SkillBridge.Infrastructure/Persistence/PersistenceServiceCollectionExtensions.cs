@@ -22,6 +22,7 @@ using DNTU.SkillBridge.Application.Submissions;
 using DNTU.SkillBridge.Application.Teams;
 using DNTU.SkillBridge.Application.Workspaces;
 using DNTU.SkillBridge.Infrastructure.Repositories;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -36,14 +37,29 @@ public static class PersistenceServiceCollectionExtensions
         var host = configuration["Database:Host"];
         if (!string.IsNullOrWhiteSpace(host) && (string.IsNullOrWhiteSpace(connectionString) || connectionString.Contains("(localdb)")))
         {
-            var port = configuration["Database:Port"] ?? "32022";
-            var db = configuration["Database:Name"] ?? "backendskillbridge";
-            var user = configuration["Database:Username"] ?? "adminbackend";
-            var pass = configuration["Database:Password"] ?? "#K9Ag~eur2fqkr0L";
-            var encrypt = configuration["Database:Encrypt"] ?? "True";
-            var trust = configuration["Database:TrustServerCertificate"] ?? "True";
-            var timeout = configuration["Database:ConnectTimeout"] ?? "15";
-            connectionString = $"Server={host},{port};Database={db};User Id={user};Password={pass};Encrypt={encrypt};TrustServerCertificate={trust};Connect Timeout={timeout};";
+            var db = configuration["Database:Name"];
+            var user = configuration["Database:Username"];
+            var pass = configuration["Database:Password"];
+            if (string.IsNullOrWhiteSpace(db) || string.IsNullOrWhiteSpace(user) || string.IsNullOrWhiteSpace(pass))
+            {
+                throw new InvalidOperationException("Database:Name, Database:Username, and Database:Password are required when Database:Host is configured.");
+            }
+
+            var port = configuration["Database:Port"];
+            var encrypt = !bool.TryParse(configuration["Database:Encrypt"], out var encryptVal) || encryptVal;
+            var trust = bool.TryParse(configuration["Database:TrustServerCertificate"], out var trustVal) && trustVal;
+            var timeout = int.TryParse(configuration["Database:ConnectTimeout"], out var timeoutVal) ? timeoutVal : 15;
+
+            connectionString = new SqlConnectionStringBuilder
+            {
+                DataSource = string.IsNullOrWhiteSpace(port) ? host : $"{host},{port}",
+                InitialCatalog = db,
+                UserID = user,
+                Password = pass,
+                Encrypt = encrypt,
+                TrustServerCertificate = trust,
+                ConnectTimeout = timeout
+            }.ConnectionString;
         }
         if (string.IsNullOrWhiteSpace(connectionString)) throw new InvalidOperationException("ConnectionStrings:Default or Database configuration is required.");
 

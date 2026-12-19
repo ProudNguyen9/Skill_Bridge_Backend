@@ -1,6 +1,7 @@
 # Build output
 [Bb]in/
 [Oo]bj/
+_buildcheck/
 
 # Environment and secrets
 .env

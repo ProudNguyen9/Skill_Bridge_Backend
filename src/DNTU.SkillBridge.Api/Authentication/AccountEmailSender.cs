@@ -13,14 +13,15 @@ public interface IAccountEmailSender
 
     Task SendPasswordResetAsync(string recipientEmail, string rawToken, CancellationToken cancellationToken);
 
-    Task SendWelcomeEmailAsync(string recipientEmail, string displayName, string roleName, CancellationToken cancellationToken);
+    Task SendWelcomeEmailAsync(string recipientEmail, string displayName, string roleName, CancellationToken cancellationToken, string? verificationMethod = null);
 }
 
 /// <summary>Sends account emails through the Resend Email API.</summary>
 public sealed class ResendAccountEmailSender(
     HttpClient httpClient,
     IOptions<EmailOptions> emailOptions,
-    IOptions<AppOptions> appOptions) : IAccountEmailSender
+    IOptions<AppOptions> appOptions,
+    ILogger<ResendAccountEmailSender>? logger = null) : IAccountEmailSender
 {
     private const string ResendEmailsEndpoint = "https://api.resend.com/emails";
     private readonly EmailOptions _email = emailOptions.Value;
@@ -39,8 +40,8 @@ public sealed class ResendAccountEmailSender(
             "Nhấn nút bên dưới để tiếp tục đặt lại mật khẩu cho tài khoản SkillBridge.",
             cancellationToken);
 
-    public Task SendWelcomeEmailAsync(string recipientEmail, string displayName, string roleName, CancellationToken cancellationToken) =>
-        SendWelcomeNotificationAsync(recipientEmail, displayName, roleName, cancellationToken);
+    public Task SendWelcomeEmailAsync(string recipientEmail, string displayName, string roleName, CancellationToken cancellationToken, string? verificationMethod = null) =>
+        SendWelcomeNotificationAsync(recipientEmail, displayName, roleName, verificationMethod, cancellationToken);
 
     private async Task SendVerificationCodeAsync(
         string recipientEmail,
@@ -49,6 +50,7 @@ public sealed class ResendAccountEmailSender(
     {
         if (!_email.Enabled)
         {
+            logger?.LogWarning("Email sending is disabled (Email:Enabled=false). Skipped sending verification OTP email.");
             return;
         }
 
@@ -82,16 +84,21 @@ public sealed class ResendAccountEmailSender(
         string recipientEmail,
         string displayName,
         string roleName,
+        string? verificationMethod,
         CancellationToken cancellationToken)
     {
         if (!_email.Enabled)
         {
+            logger?.LogWarning("Email sending is disabled (Email:Enabled=false). Skipped sending welcome email.");
             return;
         }
 
         var safeDisplayName = WebUtility.HtmlEncode(displayName);
         var safeRoleName = WebUtility.HtmlEncode(roleName);
         var safeRecipientEmail = WebUtility.HtmlEncode(recipientEmail);
+        var safeVerificationMethod = string.IsNullOrWhiteSpace(verificationMethod)
+            ? null
+            : WebUtility.HtmlEncode(verificationMethod.Trim());
         var fromName = string.IsNullOrWhiteSpace(_email.FromName) ? "DNTU SkillBridge" : _email.FromName.Trim();
         var safeFromName = WebUtility.HtmlEncode(fromName) ?? "DNTU SkillBridge";
         var appUrl = string.IsNullOrWhiteSpace(_app.FrontendBaseUrl) ? "http://localhost:3000" : _app.FrontendBaseUrl.TrimEnd('/');
@@ -101,8 +108,8 @@ public sealed class ResendAccountEmailSender(
             $"{fromName} <{_email.FromAddress}>",
             [recipientEmail],
             $"Chào mừng bạn đến với DNTU SkillBridge - Tài khoản {roleName}",
-            BuildWelcomeHtml(safeDisplayName, safeRoleName, safeRecipientEmail, safeAppUrl, safeFromName),
-            BuildWelcomeText(displayName, roleName, recipientEmail, appUrl));
+            BuildWelcomeHtml(safeDisplayName, safeRoleName, safeRecipientEmail, safeAppUrl, safeFromName, safeVerificationMethod),
+            BuildWelcomeText(displayName, roleName, recipientEmail, appUrl, verificationMethod));
 
         using var request = new HttpRequestMessage(HttpMethod.Post, ResendEmailsEndpoint)
         {
@@ -131,6 +138,7 @@ public sealed class ResendAccountEmailSender(
     {
         if (!_email.Enabled)
         {
+            logger?.LogWarning("Email sending is disabled (Email:Enabled=false). Skipped sending account link email for route {Route}.", route);
             return;
         }
 
@@ -163,7 +171,13 @@ public sealed class ResendAccountEmailSender(
         }
     }
 
-    private static string BuildWelcomeHtml(string safeDisplayName, string safeRoleName, string safeRecipientEmail, string safeAppUrl, string safeFromName) => $$"""
+    private static string BuildWelcomeHtml(string safeDisplayName, string safeRoleName, string safeRecipientEmail, string safeAppUrl, string safeFromName, string? safeVerificationMethod)
+    {
+        var statusText = string.IsNullOrWhiteSpace(safeVerificationMethod)
+            ? "Đã xác minh email"
+            : $"Đã xác minh qua {safeVerificationMethod}";
+
+        return $$"""
         <!doctype html>
         <html lang="vi">
         <head>
@@ -196,7 +210,7 @@ public sealed class ResendAccountEmailSender(
                     <td style="padding: 36px 36px 28px;">
                       <h2 style="font-size: 18px; color: #1e293b; margin: 0 0 16px; font-weight: 600;">Xin chào {{safeDisplayName}},</h2>
                       <p style="font-size: 14px; line-height: 24px; color: #475569; margin: 0 0 20px;">
-                        Chúc mừng bạn đã tạo thành công tài khoản trên nền tảng <strong>DNTU SkillBridge</strong> với vai trò <strong style="color: #c91a27;">{{safeRoleName}}</strong> thông qua xác thực Google.
+                        Chúc mừng bạn đã tạo và xác minh thành công tài khoản trên nền tảng <strong>DNTU SkillBridge</strong> với vai trò <strong style="color: #c91a27;">{{safeRoleName}}</strong>.
                       </p>
                       
                       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; margin: 0 0 24px;">
@@ -213,7 +227,7 @@ public sealed class ResendAccountEmailSender(
                               </tr>
                               <tr>
                                 <td style="padding: 6px 0; font-weight: 600; color: #64748b;">Trạng thái:</td>
-                                <td style="padding: 6px 0; font-weight: 600; color: #16a34a;">Đã xác minh qua Google</td>
+                                <td style="padding: 6px 0; font-weight: 600; color: #16a34a;">{{statusText}}</td>
                               </tr>
                             </table>
                           </td>
@@ -245,6 +259,7 @@ public sealed class ResendAccountEmailSender(
         </body>
         </html>
         """;
+    }
 
 
     private static string BuildVerificationHtml(string safeOtp, string safeFromName) => $$"""
@@ -767,8 +782,13 @@ public sealed class ResendAccountEmailSender(
     private static string BuildVerificationText(string otp) =>
         $"DNTU SKILLBRIDGE — MÃ XÁC MINH EMAIL\n\nChào bạn,\n\nBạn vừa yêu cầu tạo tài khoản DNTU SkillBridge. Nhập mã xác minh bên dưới để hoàn tất đăng ký:\n\n{otp}\n\nMã xác minh có hiệu lực trong 10 phút và chỉ sử dụng được một lần.\n\nNếu bạn cần hỗ trợ kỹ thuật hoặc có bất kỳ câu hỏi nào, vui lòng liên hệ ban quản trị tại support-skillbridge@dntu.edu.vn.\n\nTrân trọng,\nĐội ngũ DNTU SkillBridge\n\n© 2026 Đại học Công nghệ Đồng Nai";
 
-    private static string BuildWelcomeText(string displayName, string roleName, string recipientEmail, string appUrl) =>
-        $"DNTU SKILLBRIDGE — CHÀO MỪNG BẠN GIA NHẬP\n\nXin chào {displayName},\n\nChúc mừng bạn đã tạo thành công tài khoản trên nền tảng DNTU SkillBridge với vai trò {roleName}.\n\nThông tin tài khoản:\n- Email: {recipientEmail}\n- Vai trò: {roleName}\n- Trạng thái: Đã xác thực qua Google\n\nTruy cập hệ thống tại: {appUrl}\n\nTrân trọng,\nĐội ngũ DNTU SkillBridge\n© 2026 Đại học Công nghệ Đồng Nai";
+    private static string BuildWelcomeText(string displayName, string roleName, string recipientEmail, string appUrl, string? verificationMethod)
+    {
+        var statusLine = string.IsNullOrWhiteSpace(verificationMethod)
+            ? "Đã xác minh email"
+            : $"Đã xác minh qua {verificationMethod.Trim()}";
+        return $"DNTU SKILLBRIDGE — CHÀO MỪNG BẠN GIA NHẬP\n\nXin chào {displayName},\n\nChúc mừng bạn đã tạo và xác minh thành công tài khoản trên nền tảng DNTU SkillBridge với vai trò {roleName}.\n\nThông tin tài khoản:\n- Email: {recipientEmail}\n- Vai trò: {roleName}\n- Trạng thái: {statusLine}\n\nTruy cập hệ thống tại: {appUrl}\n\nTrân trọng,\nĐội ngũ DNTU SkillBridge\n© 2026 Đại học Công nghệ Đồng Nai";
+    }
 
     private sealed record ResendEmailRequest(
         [property: JsonPropertyName("from")] string From,

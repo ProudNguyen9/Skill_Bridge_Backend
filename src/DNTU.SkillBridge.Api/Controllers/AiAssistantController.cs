@@ -1,7 +1,9 @@
+using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Asp.Versioning;
 using DNTU.SkillBridge.Application.AiAssistant;
+using DNTU.SkillBridge.Application.AiAssistant.Abstractions;
 using DNTU.SkillBridge.Application.AiAssistant.Services;
 using DNTU.SkillBridge.Application.Common;
 using DNTU.SkillBridge.Application.Common.Security;
@@ -21,7 +23,9 @@ public sealed class AiAssistantController(
     ICurrentUser currentUser,
     IFileStorage fileStorage,
     IWebHostEnvironment environment,
-    ISignedMediaUrlService signedMediaUrlService) : ControllerBase
+    ISignedMediaUrlService signedMediaUrlService,
+    ILlmGateway llmGateway,
+    ILogger<AiAssistantController>? logger = null) : ControllerBase
 {
     private static readonly JsonSerializerOptions SseJsonOptions = new()
     {
@@ -50,6 +54,7 @@ public sealed class AiAssistantController(
     [Authorize]
     [ProducesResponseType(typeof(ApiResponse<UserAiPreferenceResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<ApiResponse<UserAiPreferenceResponse>>> UpdatePreferences(
         [FromBody] UpdateUserAiPreferenceRequest request,
         CancellationToken cancellationToken)
@@ -58,6 +63,10 @@ public sealed class AiAssistantController(
         {
             var prefs = await orchestrator.UpdatePreferencesAsync(currentUser.UserId!.Value, request, cancellationToken);
             return Ok(new ApiResponse<UserAiPreferenceResponse>(prefs));
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return Unauthorized();
         }
         catch (InvalidOperationException ex)
         {
@@ -231,14 +240,22 @@ public sealed class AiAssistantController(
 
     [HttpPost("attachments")]
     [AllowAnonymous]
+    [EnableRateLimiting("ai-attachment")]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(8 * 1024 * 1024)]
     [ProducesResponseType(typeof(ApiResponse<AiChatAttachmentDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<ActionResult<ApiResponse<AiChatAttachmentDto>>> UploadAttachment(
         IFormFile? file,
         CancellationToken cancellationToken)
     {
+        if (!currentUser.IsAuthenticated && !await orchestrator.CanGuestUploadAttachmentAsync(cancellationToken))
+        {
+            return Unauthorized();
+        }
+
         if (file is null || file.Length == 0)
         {
             return BadRequest(new { message = "Vui lòng chọn một tệp ảnh hoặc PDF hợp lệ để tải lên." });
@@ -274,6 +291,78 @@ public sealed class AiAssistantController(
         return Ok(new ApiResponse<AiChatAttachmentDto>(new AiChatAttachmentDto(url, storageKey, safeName, contentType, bytes.Length)));
     }
 
+    private static readonly HashSet<string> AllowedVoiceAudioMimeTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "audio/mp4",
+        "audio/m4a",
+        "audio/x-m4a",
+        "audio/mpeg",
+        "audio/mp3",
+        "audio/webm",
+        "audio/wav",
+        "audio/x-wav",
+        "audio/ogg",
+        "audio/aac"
+    };
+
+    [HttpPost("transcribe")]
+    [AllowAnonymous]
+    [EnableRateLimiting("ai-attachment")]
+    [RequestSizeLimit(8 * 1024 * 1024)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<ApiResponse<object>>> TranscribeAudio(
+        [FromBody] TranscribeAudioRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.AudioBase64))
+        {
+            return BadRequest(new { message = "Dữ liệu âm thanh không được để trống." });
+        }
+
+        var mimeType = string.IsNullOrWhiteSpace(request.MimeType) ? "audio/mp4" : request.MimeType.Trim().Split(';')[0].Trim();
+        if (!AllowedVoiceAudioMimeTypes.Contains(mimeType))
+        {
+            return BadRequest(new { message = "Định dạng âm thanh không được hỗ trợ." });
+        }
+
+        byte[] audioBytes;
+        try
+        {
+            var rawBase64 = request.AudioBase64.Contains(',', StringComparison.Ordinal)
+                ? request.AudioBase64[(request.AudioBase64.IndexOf(',') + 1)..]
+                : request.AudioBase64;
+            audioBytes = Convert.FromBase64String(rawBase64);
+        }
+        catch (FormatException)
+        {
+            return BadRequest(new { message = "Dữ liệu âm thanh base64 không hợp lệ." });
+        }
+
+        if (audioBytes.Length == 0 || audioBytes.Length > 5 * 1024 * 1024)
+        {
+            return BadRequest(new { message = "Đoạn ghi âm phải có dung lượng tối đa 5 MB." });
+        }
+
+        var language = string.IsNullOrWhiteSpace(request.Language) ? "vi" : request.Language.Trim();
+        var transcript = await llmGateway.TranscribeAudioAsync(audioBytes, mimeType, language, cancellationToken);
+        if (transcript is null)
+        {
+            return Problem(
+                title: "AI_VOICE_NOT_CONFIGURED",
+                detail: "Chưa cấu hình API Key AI hỗ trợ nhận diện giọng nói (Gemini / Groq / OpenAI).",
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
+        return Ok(new ApiResponse<object>(new { transcript }));
+    }
+
+    public sealed record TranscribeAudioRequest(
+        [Required] string AudioBase64,
+        string? MimeType = null,
+        string? Language = null);
+
     [HttpGet("attachments/view")]
     [AllowAnonymous]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -298,15 +387,23 @@ public sealed class AiAssistantController(
             return HttpContext.User.Identity?.IsAuthenticated == true ? Forbid() : Unauthorized();
         }
 
-        var candidates = new[]
+        var uploadRoots = new[]
         {
-            Path.Combine(environment.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot"), "uploads", cleanKey),
-            Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploads", cleanKey),
-            Path.Combine(AppContext.BaseDirectory, "wwwroot", "uploads", cleanKey),
+            Path.Combine(environment.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot"), "uploads"),
+            Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploads"),
+            Path.Combine(AppContext.BaseDirectory, "wwwroot", "uploads"),
         };
 
-        foreach (var path in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        var relativeOsPath = cleanKey.Replace('/', Path.DirectorySeparatorChar);
+        foreach (var root in uploadRoots.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase))
         {
+            var rootWithSep = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+            var path = Path.GetFullPath(Path.Combine(root, relativeOsPath));
+            if (!path.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
+            {
+                return BadRequest(new { message = "Mã tệp đính kèm không hợp lệ." });
+            }
+
             if (System.IO.File.Exists(path))
             {
                 var contentType = Path.GetExtension(path).ToLowerInvariant() switch
@@ -319,7 +416,8 @@ public sealed class AiAssistantController(
                     _ => "application/octet-stream",
                 };
                 Response.Headers.CacheControl = "private, max-age=3600";
-                return PhysicalFile(Path.GetFullPath(path), contentType, enableRangeProcessing: true);
+                Response.Headers["X-Content-Type-Options"] = "nosniff";
+                return PhysicalFile(path, contentType, enableRangeProcessing: true);
             }
         }
 
@@ -331,9 +429,9 @@ public sealed class AiAssistantController(
                 return Redirect(downloadUri.ToString());
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Fall through to NotFound
+            logger?.LogWarning(ex, "Failed to create fallback download URL for AI attachment key {StorageKey}.", cleanKey);
         }
 
         return NotFound();
