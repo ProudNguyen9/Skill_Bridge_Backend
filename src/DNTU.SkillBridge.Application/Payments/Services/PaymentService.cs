@@ -21,10 +21,10 @@ public sealed class PaymentService(
 
         var order = new FundingOrder(
             projectId,
-            $"FUND-{Guid.CreateVersion7():N}"[..20],
+            $"SBFUND{Guid.CreateVersion7():N}"[..16].ToUpperInvariant(),
             amount,
             "VND",
-            DateTimeOffset.UtcNow.AddMinutes(15));
+            DateTimeOffset.UtcNow.AddMinutes(60));
         order.MarkPending();
         paymentRepository.AddFundingOrder(order);
         await unitOfWork.SaveChangesAsync(cancellationToken);

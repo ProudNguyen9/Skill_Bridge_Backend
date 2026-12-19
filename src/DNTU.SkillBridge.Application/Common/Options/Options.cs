@@ -147,6 +147,19 @@ public sealed class SePayOptions
     [Required]
     public string Environment { get; init; } = "Sandbox";
 
+    public string? BankCode { get; init; }
+    public string? BankBin { get; init; }
+    public string? AccountNumber { get; init; }
+    public string? AccountHolderName { get; init; }
+    public string TransferPrefix { get; init; } = "SEVQR";
+    public string? ApiToken { get; init; }
+    public string? WebhookApiKey { get; init; }
+    public string UserApiBaseUrl { get; init; } = "https://my.sepay.vn/userapi";
+    public string QrImageBaseUrl { get; init; } = "https://qr.sepay.vn/img";
+
+    public bool HasBankQrConfig =>
+        !string.IsNullOrWhiteSpace(BankCode) && !string.IsNullOrWhiteSpace(AccountNumber);
+
     public SePayPaymentGatewayOptions PaymentGateway { get; init; } = new();
 }
 
@@ -276,7 +289,7 @@ public sealed class AppOptionsValidator : IValidateOptions<AppOptions>, IValidat
             : ValidateOptionsResult.Fail("Payments:Currency must be VND for the initial payment integration.");
 
     public ValidateOptionsResult Validate(string? name, SePayOptions options) =>
-        !options.Enabled
+        !options.Enabled || options.HasBankQrConfig
             ? ValidateOptionsResult.Success
             : Require("SePay:PaymentGateway", options.PaymentGateway.ApiBaseUrl, options.PaymentGateway.CheckoutUrl, options.PaymentGateway.MerchantId, options.PaymentGateway.SecretKey, options.PaymentGateway.IpnSecretKey);
 
