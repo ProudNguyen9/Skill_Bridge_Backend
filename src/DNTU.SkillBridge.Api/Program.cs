@@ -277,6 +277,10 @@ builder.Services.AddScoped<DNTU.SkillBridge.Application.Submissions.ITechnicalRe
 builder.Services.AddScoped<DNTU.SkillBridge.Application.Submissions.IBusinessReviewService, DNTU.SkillBridge.Application.Submissions.BusinessReviewService>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.Academics.IAcademicService, DNTU.SkillBridge.Application.Academics.AcademicService>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.Academics.IAcademicEvaluationService, DNTU.SkillBridge.Application.Academics.AcademicEvaluationService>();
+builder.Services.AddHttpClient<DNTU.SkillBridge.Application.SePay.ISePayApiClient, DNTU.SkillBridge.Infrastructure.Integrations.SePayUserApiClient>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(12);
+});
 builder.Services.AddScoped<DNTU.SkillBridge.Application.Payments.IPaymentService, DNTU.SkillBridge.Application.Payments.PaymentService>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.SePay.ISePayService, DNTU.SkillBridge.Application.SePay.SePayService>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.Administration.IAdminGovernanceService, DNTU.SkillBridge.Application.Administration.AdminGovernanceService>();

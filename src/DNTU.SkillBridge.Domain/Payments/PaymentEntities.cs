@@ -191,6 +191,12 @@ public sealed class Disbursement : AuditableEntity
         Currency = string.IsNullOrWhiteSpace(currency) ? throw new ArgumentException("A currency is required.", nameof(currency)) : currency.Trim().ToUpperInvariant();
     }
 
+    public void SetNote(string? note)
+    {
+        var trimmed = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+        Note = trimmed is not null && trimmed.Length > 1000 ? trimmed[..1000] : trimmed;
+    }
+
     public void StartProcessing()
     {
         if (Status != DisbursementStatus.ELIGIBLE) throw new InvalidOperationException("Only eligible disbursements can start processing.");
