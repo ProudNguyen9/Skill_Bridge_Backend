@@ -5,7 +5,11 @@ using DNTU.SkillBridge.Domain.Workspaces;
 
 namespace DNTU.SkillBridge.Application.Workspaces;
 
-public sealed class WorkspaceService(IWorkspaceRepository workspaceRepository, IProjectAccessService projectAccessService, IUnitOfWork unitOfWork) : IWorkspaceService
+public sealed class WorkspaceService(
+    IWorkspaceRepository workspaceRepository,
+    IProjectAccessService projectAccessService,
+    IUnitOfWork unitOfWork,
+    ITeamWorkspaceForwarder? forwarder = null) : IWorkspaceService
 {
     public async Task<WorkspaceOverviewResponse?> GetOverviewAsync(ICurrentUser currentUser, Guid projectId, CancellationToken cancellationToken)
     {
@@ -17,10 +21,14 @@ public sealed class WorkspaceService(IWorkspaceRepository workspaceRepository, I
 
         var memberCount = await workspaceRepository.CountActiveMembersAsync(projectId, cancellationToken);
         var openTaskCount = await workspaceRepository.CountOpenTasksAsync(projectId, cancellationToken);
+        var totalTaskCount = await workspaceRepository.CountTotalTasksAsync(projectId, cancellationToken);
+        var doneTaskCount = await workspaceRepository.CountDoneTasksAsync(projectId, cancellationToken);
+        var progressPercent = ComputeProgressPercent(project.Status, totalTaskCount, doneTaskCount);
         var now = DateTimeOffset.UtcNow;
         var overdueTaskCount = await workspaceRepository.CountOverdueTasksAsync(projectId, now, cancellationToken);
         var supervisor = await workspaceRepository.FindProjectSupervisorAsync(projectId, cancellationToken);
         var team = await workspaceRepository.FindProjectTeamAsync(projectId, cancellationToken);
+        var link = forwarder is not null ? await forwarder.GetActiveLinkAsync(projectId, cancellationToken) : null;
 
         return new WorkspaceOverviewResponse(
             project.Id,
@@ -42,7 +50,13 @@ public sealed class WorkspaceService(IWorkspaceRepository workspaceRepository, I
             project.CompanyName,
             project.CompanyLogoUrl,
             project.IllustrationUrls,
-            supervisor?.Status);
+            supervisor?.Status,
+            link?.TwWorkspaceSlug,
+            link?.TwProjectId,
+            link?.Status,
+            totalTaskCount,
+            doneTaskCount,
+            progressPercent);
     }
 
     public async Task<IReadOnlyCollection<WorkspaceMemberResponse>?> GetTeamAsync(ICurrentUser currentUser, Guid projectId, CancellationToken cancellationToken)
@@ -82,27 +96,41 @@ public sealed class WorkspaceService(IWorkspaceRepository workspaceRepository, I
         if (!currentUser.IsAuthenticated || currentUser.UserId is not Guid userId) return [];
 
         var rows = await workspaceRepository.ListMyProjectsAsync(userId, cancellationToken);
-        return rows.Select(project => new WorkspaceOverviewResponse(
-            project.Id,
-            project.Title,
-            project.Slug,
-            project.Status.ToString(),
-            project.MemberCount,
-            project.OpenTaskCount,
-            project.OverdueTaskCount,
-            new HashSet<string>(["workspace.read"]),
-            project.SupervisorName,
-            project.SupervisorEmail,
-            project.SupervisorDepartment,
-            project.SupervisorTitle,
-            project.SupervisorAvatarUrl,
-            project.TeamId,
-            project.TeamName,
-            project.TeamAvatarUrl,
-            project.CompanyName,
-            project.CompanyLogoUrl,
-            project.IllustrationUrls,
-            project.SupervisorStatus))
+        var links = forwarder is not null && rows.Count > 0
+            ? await forwarder.GetActiveLinksAsync(rows.Select(r => r.Id).ToList(), cancellationToken)
+            : new Dictionary<Guid, WorkspaceLink>();
+
+        return rows.Select(project =>
+        {
+            links.TryGetValue(project.Id, out var link);
+            return new WorkspaceOverviewResponse(
+                project.Id,
+                project.Title,
+                project.Slug,
+                project.Status.ToString(),
+                project.MemberCount,
+                project.OpenTaskCount,
+                project.OverdueTaskCount,
+                new HashSet<string>(["workspace.read"]),
+                project.SupervisorName,
+                project.SupervisorEmail,
+                project.SupervisorDepartment,
+                project.SupervisorTitle,
+                project.SupervisorAvatarUrl,
+                project.TeamId,
+                project.TeamName,
+                project.TeamAvatarUrl,
+                project.CompanyName,
+                project.CompanyLogoUrl,
+                project.IllustrationUrls,
+                project.SupervisorStatus,
+                link?.TwWorkspaceSlug,
+                link?.TwProjectId,
+                link?.Status,
+                project.TotalTaskCount,
+                project.DoneTaskCount,
+                ComputeProgressPercent(project.Status, project.TotalTaskCount, project.DoneTaskCount));
+        })
             .ToList();
     }
 
@@ -127,6 +155,11 @@ public sealed class WorkspaceService(IWorkspaceRepository workspaceRepository, I
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return MapSettings(settings);
     }
+
+    private static int ComputeProgressPercent(Domain.Projects.ProjectStatus status, int totalTasks, int doneTasks) =>
+        totalTasks > 0
+            ? (int)Math.Clamp(Math.Round(doneTasks * 100.0 / totalTasks), 0, 100)
+            : status == Domain.Projects.ProjectStatus.COMPLETED ? 100 : 0;
 
     private static WorkspaceSettingsResponse MapSettings(WorkspaceSettings settings) => new(settings.ProjectId, settings.MembersCanCreateTasks, settings.MembersCanScheduleMeetings, settings.WorkingAgreement, settings.UpdatedAt);
 }

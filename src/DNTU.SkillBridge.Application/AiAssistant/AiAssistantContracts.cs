@@ -155,7 +155,9 @@ public sealed record AiRunContinueRequest(
     string? ClientRoute = null,
     string? PageTitle = null,
     Guid? ResolvedPendingActionId = null,
-    bool? PendingActionApproved = null);
+    bool? PendingActionApproved = null,
+    string? ClientApp = null,
+    IReadOnlyCollection<string>? ClientSurfaces = null);
 
 public sealed record AiAgentRunStatusResponse(
     Guid Id,
@@ -186,7 +188,9 @@ public sealed record AiChatStreamRequest(
     Guid? ScopeEntityId,
     Guid? ModelProfileId,
     string? ContextSnapshotJson,
-    IReadOnlyCollection<AiChatAttachmentDto>? Attachments = null);
+    IReadOnlyCollection<AiChatAttachmentDto>? Attachments = null,
+    string? ClientApp = null,
+    IReadOnlyCollection<string>? ClientSurfaces = null);
 
 public sealed record AiInlineAssistRequest(
     string Mode, // EXPLAIN | SUMMARIZE | MATCH_CHECK | CHAT_REPLY_DRAFT | CHAT_THREAD_SUMMARY | EXTRACT_TASKS
@@ -194,7 +198,8 @@ public sealed record AiInlineAssistRequest(
     string? ClientRoute,
     Guid? ConversationId,
     Guid? ProjectId,
-    Guid? ModelProfileId);
+    Guid? ModelProfileId,
+    string? ClientApp = null);
 
 public sealed record AiInlineAssistResponse(
     string ResultText,

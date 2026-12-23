@@ -6,7 +6,8 @@ public enum ProjectTaskOutcome
     NotFound,
     Forbidden,
     Conflict,
-    InvalidAssignee
+    InvalidAssignee,
+    Unavailable
 }
 
 public enum TaskCollaborationOutcome
@@ -14,5 +15,6 @@ public enum TaskCollaborationOutcome
     Success,
     NotFound,
     Forbidden,
-    Conflict
+    Conflict,
+    Unavailable
 }

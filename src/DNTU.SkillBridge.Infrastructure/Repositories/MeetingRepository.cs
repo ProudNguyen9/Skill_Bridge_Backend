@@ -17,7 +17,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace DNTU.SkillBridge.Infrastructure.Repositories;
 
-public sealed class MeetingRepository(AppDbContext dbContext, INotificationWriter? notificationWriter = null) : IMeetingRepository
+public sealed class MeetingRepository(
+    AppDbContext dbContext,
+    INotificationWriter? notificationWriter = null,
+    ITeamWorkspaceForwarder? forwarder = null) : IMeetingRepository
 {
     private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> ConversionLocks = new();
 
@@ -391,17 +394,43 @@ public sealed class MeetingRepository(AppDbContext dbContext, INotificationWrite
                 }
 
                 if (actionItem.ResponsibleStudentId.HasValue && !await IsActiveMemberAsync(meeting.ProjectId, actionItem.ResponsibleStudentId.Value, cancellationToken)) return (MeetingOutcome.InvalidAssignee, null);
-                var order = (await dbContext.ProjectTasks.Where(task => task.ProjectId == meeting.ProjectId && task.Status == ProjectTaskStatus.BACKLOG && !task.IsDeleted).Select(task => (int?)task.SortOrder).MaxAsync(cancellationToken) ?? -1) + 1;
-                var task = new ProjectTask(meeting.ProjectId, request.Title ?? actionItem.Description, request.Description, request.Priority, actionItem.DueAt, order);
-                if (actionItem.ResponsibleStudentId.HasValue) task.Assign(actionItem.ResponsibleStudentId, task.Version);
-                dbContext.ProjectTasks.Add(task);
-                await dbContext.SaveChangesAsync(cancellationToken);
+
+                Guid createdTaskId;
+                var activeLink = forwarder is not null ? await forwarder.GetActiveLinkAsync(meeting.ProjectId, cancellationToken) : null;
+                if (activeLink is not null)
+                {
+                    var fwd = await forwarder!.CreateTaskAsync(
+                        meeting.ProjectId,
+                        userId,
+                        new CreateProjectTaskRequest
+                        {
+                            Title = request.Title ?? actionItem.Description,
+                            Description = request.Description,
+                            Priority = request.Priority,
+                            DueAt = actionItem.DueAt,
+                        },
+                        cancellationToken,
+                        ProjectTaskStatus.BACKLOG,
+                        actionItem.ResponsibleStudentId);
+                    if (fwd.Status != ForwardStatus.Success || fwd.Id is not { } fwdTaskId)
+                        return (MeetingOutcome.Conflict, null);
+                    createdTaskId = fwdTaskId;
+                }
+                else
+                {
+                    var order = (await dbContext.ProjectTasks.Where(task => task.ProjectId == meeting.ProjectId && task.Status == ProjectTaskStatus.BACKLOG && !task.IsDeleted).Select(task => (int?)task.SortOrder).MaxAsync(cancellationToken) ?? -1) + 1;
+                    var task = new ProjectTask(meeting.ProjectId, request.Title ?? actionItem.Description, request.Description, request.Priority, actionItem.DueAt, order);
+                    if (actionItem.ResponsibleStudentId.HasValue) task.Assign(actionItem.ResponsibleStudentId, task.Version);
+                    dbContext.ProjectTasks.Add(task);
+                    await dbContext.SaveChangesAsync(cancellationToken);
+                    createdTaskId = task.Id;
+                }
 
                 // Claim the conversion with a conditional write. This is the durable concurrency
                 // boundary even when multiple application instances process the same request.
                 var claimed = await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE [meeting_action_items]
-                SET [ProjectTaskId] = {task.Id}, [Version] = {Guid.CreateVersion7()}
+                SET [ProjectTaskId] = {createdTaskId}, [Version] = {Guid.CreateVersion7()}
                 WHERE [Id] = {actionItemId} AND [ProjectTaskId] IS NULL
                 """, cancellationToken);
                 if (claimed != 1)
@@ -410,8 +439,9 @@ public sealed class MeetingRepository(AppDbContext dbContext, INotificationWrite
                     return await ExistingConversionAsync(actionItemId, cancellationToken);
                 }
 
-                AddActivity(meeting.ProjectId, "MEETING_ACTION_ITEM_CONVERTED", userId, new { meetingId = meeting.Id, actionItemId, taskId = task.Id });
-                dbContext.ProjectActivities.Add(new ProjectActivity(meeting.ProjectId, "TASK_CREATED_FROM_MEETING_ACTION_ITEM", userId, JsonSerializer.Serialize(new { meetingId = meeting.Id, actionItemId, taskId = task.Id })));
+                AddActivity(meeting.ProjectId, "MEETING_ACTION_ITEM_CONVERTED", userId, new { meetingId = meeting.Id, actionItemId, taskId = createdTaskId });
+                if (activeLink is null)
+                    dbContext.ProjectActivities.Add(new ProjectActivity(meeting.ProjectId, "TASK_CREATED_FROM_MEETING_ACTION_ITEM", userId, JsonSerializer.Serialize(new { meetingId = meeting.Id, actionItemId, taskId = createdTaskId })));
                 await dbContext.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
                 dbContext.ChangeTracker.Clear();

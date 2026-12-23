@@ -121,6 +121,7 @@ public interface IChatRepository
 
     // ----- Quan hệ / chống spam -----
     Task<bool> HasDirectRelationshipAsync(Guid userA, Guid userB, CancellationToken cancellationToken);
+    Task<bool> HasBlockedAsync(Guid viewerId, Guid otherId, CancellationToken cancellationToken);
     Task<bool> IsBlockedBetweenAsync(Guid userA, Guid userB, CancellationToken cancellationToken);
     Task<int> CountNewPendingRequestsCreatedTodayAsync(Guid userId, DateTimeOffset dayStartUtc, CancellationToken cancellationToken);
     Task<IReadOnlyList<ChatDirectoryRow>> SearchDirectoryAsync(Guid userId, string? query, int limit, CancellationToken cancellationToken);

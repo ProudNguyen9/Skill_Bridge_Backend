@@ -76,11 +76,18 @@ public sealed class ProjectRepository(AppDbContext dbContext, DNTU.SkillBridge.A
 
         var projectIds = rows.Select(project => project.Id).ToList();
         var supervisors = await LoadProjectSupervisorsAsync(projectIds, cancellationToken);
+        var workspaceLinks = projectIds.Count == 0
+            ? new Dictionary<Guid, DNTU.SkillBridge.Domain.Workspaces.WorkspaceLink>()
+            : (await dbContext.WorkspaceLinks.AsNoTracking()
+                .Where(l => projectIds.Contains(l.ProjectId) && l.Status == "ACTIVE")
+                .ToListAsync(cancellationToken))
+                .ToDictionary(l => l.ProjectId);
 
         var items = rows
             .Select(project =>
             {
                 supervisors.TryGetValue(project.Id, out var sup);
+                workspaceLinks.TryGetValue(project.Id, out var link);
                 return new CompanyProjectListItemResponse(
                     project.Id,
                     project.Code,
@@ -99,7 +106,10 @@ public sealed class ProjectRepository(AppDbContext dbContext, DNTU.SkillBridge.A
                     project.CompanyLogoUrl,
                     sup?.Name,
                     sup?.Title,
-                    sup?.Status);
+                    sup?.Status,
+                    TwWorkspaceSlug: link?.TwWorkspaceSlug,
+                    TwProjectId: link?.TwProjectId,
+                    TwLinkStatus: link?.Status);
             })
             .ToList();
 
@@ -1576,6 +1586,8 @@ public sealed class ProjectRepository(AppDbContext dbContext, DNTU.SkillBridge.A
 
         var supervisors = await LoadProjectSupervisorsAsync([project.Id], cancellationToken);
         supervisors.TryGetValue(project.Id, out var sup);
+        var link = await dbContext.WorkspaceLinks.AsNoTracking()
+            .FirstOrDefaultAsync(l => l.ProjectId == project.Id && l.Status == "ACTIVE", cancellationToken);
 
         return new CompanyProjectDetailResponse(
             project.Id,
@@ -1611,7 +1623,10 @@ public sealed class ProjectRepository(AppDbContext dbContext, DNTU.SkillBridge.A
             companyLogoUrl,
             sup?.Name,
             sup?.Title,
-            sup?.Status);
+            sup?.Status,
+            link?.TwWorkspaceSlug,
+            link?.TwProjectId,
+            link?.Status);
     }
 
     private sealed record ProjectSupervisorSummary(string Name, string? Title, string Status);

@@ -180,6 +180,7 @@ public sealed class AiAgentRunConfiguration : IEntityTypeConfiguration<AiAgentRu
         builder.Property(x => x.ToolTraceJson).HasColumnType("nvarchar(max)").IsRequired();
         builder.Property(x => x.ClientRoute).HasMaxLength(300);
         builder.Property(x => x.PageTitle).HasMaxLength(200);
+        builder.Property(x => x.ClientApp).HasMaxLength(32).HasDefaultValue("skillbridge").IsRequired();
         builder.Property(x => x.ErrorMessage).HasMaxLength(1000);
         builder.Property(x => x.RowVersion).IsRowVersion();
 

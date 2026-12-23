@@ -217,6 +217,12 @@ public sealed class ChatAndSocialEndpointTests(CatalogApiFactory factory)
         Assert.Equal(HttpStatusCode.OK,
             (await company.PostAsync($"/api/v1/social/blocks/{studentUserId}", null)).StatusCode);
 
+        var detailPath = $"/api/v1/chat/conversations/{conversationId}";
+        var blocker = await company.GetFromJsonAsync<Envelope<JsonElement>>(detailPath, Json);
+        var peer = await student.GetFromJsonAsync<Envelope<JsonElement>>(detailPath, Json);
+        Assert.True(blocker!.Data.GetProperty("isBlocked").GetBoolean());
+        Assert.False(peer!.Data.GetProperty("isBlocked").GetBoolean());
+
         // Chặn hủy Follow hai chiều.
         var status = (await (await student.GetAsync($"/api/v1/social/users/{companyUserId}/follow-status"))
             .Content.ReadFromJsonAsync<Envelope<FollowStatusDto>>(Json))!.Data;

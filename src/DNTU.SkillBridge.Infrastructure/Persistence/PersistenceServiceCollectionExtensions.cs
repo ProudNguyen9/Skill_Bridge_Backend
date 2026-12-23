@@ -113,6 +113,11 @@ public static class PersistenceServiceCollectionExtensions
         services.AddSingleton<IAiSecretEncryptionService, DNTU.SkillBridge.Infrastructure.AiAssistant.AiSecretProtector>();
         services.AddScoped<ILlmGateway, DNTU.SkillBridge.Infrastructure.AiAssistant.MultiProviderLlmGateway>();
         services.AddScoped<IAiAttachmentReader, DNTU.SkillBridge.Infrastructure.AiAssistant.AiAttachmentReader>();
+        services.AddHttpClient(DNTU.SkillBridge.Infrastructure.Workspaces.TeamWorkspaceForwarder.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(10);
+        });
+        services.AddScoped<ITeamWorkspaceForwarder, DNTU.SkillBridge.Infrastructure.Workspaces.TeamWorkspaceForwarder>();
 
         return services;
     }

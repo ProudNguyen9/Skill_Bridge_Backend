@@ -670,15 +670,25 @@ public sealed class ApplicationEndpointTests(CatalogApiFactory factory)
         Assert.Equal(HttpStatusCode.OK, (await company.PostAsJsonAsync($"/api/v1/company/applications/{application.Id}/accept", new { }, Json)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await member.PostAsync($"/api/v1/projects/{projectId}/commitment/confirm", null)).StatusCode);
 
+        var studentId = await EnsureStudentProfileAsync(member);
+        var invalid = await member.PostAsJsonAsync($"/api/v1/projects/{projectId}/tasks", new
+        {
+            title = "Invalid assignment", initialAssigneeStudentId = Guid.NewGuid()
+        }, Json);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
         var created = await member.PostAsJsonAsync($"/api/v1/projects/{projectId}/tasks", new
         {
             title = "Xây dựng API Kanban",
+            initialStatus = "TODO",
+            initialAssigneeStudentId = studentId,
             description = "Cần hoàn tất endpoint và kiểm thử.",
             priority = "HIGH"
         }, Json);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var task = (await created.Content.ReadFromJsonAsync<Envelope<ProjectTaskDto>>(Json))!.Data;
 
+        Assert.Equal("TODO", task.Status);
+        Assert.Equal(studentId, task.AssigneeStudentId);
         var board = await member.GetAsync($"/api/v1/projects/{projectId}/board");
         Assert.Equal(HttpStatusCode.OK, board.StatusCode);
         using var boardJson = JsonDocument.Parse(await board.Content.ReadAsStringAsync());

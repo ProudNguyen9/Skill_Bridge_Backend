@@ -23,7 +23,13 @@ public sealed record WorkspaceOverviewResponse(
     string? CompanyName = null,
     string? CompanyLogoUrl = null,
     IReadOnlyCollection<string>? IllustrationUrls = null,
-    string? SupervisorStatus = null);
+    string? SupervisorStatus = null,
+    string? TwWorkspaceSlug = null,
+    Guid? TwProjectId = null,
+    string? TwLinkStatus = null,
+    int TotalTaskCount = 0,
+    int DoneTaskCount = 0,
+    int ProgressPercent = 0);
 
 public sealed record WorkspaceMemberResponse(
     Guid StudentId,

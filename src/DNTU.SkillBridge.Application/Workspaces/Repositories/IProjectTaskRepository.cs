@@ -6,6 +6,7 @@ namespace DNTU.SkillBridge.Application.Workspaces;
 public interface IProjectTaskRepository
 {
     Task<bool> IsMemberAsync(Guid userId, Guid projectId, CancellationToken cancellationToken);
+    Task<bool> IsTaskCreationRestrictedAsync(Guid userId, Guid projectId, CancellationToken cancellationToken);
 
     Task<int?> GetMaxBacklogSortOrderAsync(Guid projectId, CancellationToken cancellationToken);
 

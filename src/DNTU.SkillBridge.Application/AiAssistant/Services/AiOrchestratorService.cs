@@ -67,7 +67,8 @@ public interface IAiOrchestratorService
     IAsyncEnumerable<AiStreamEvent> StreamPreparedRunAsync(
         Guid runId,
         ICurrentUser currentUser,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        IReadOnlyCollection<string>? surfaces = null);
 
     Task<AiAgentRunStatusResponse?> GetRunStatusAsync(
         ICurrentUser currentUser,
@@ -412,9 +413,13 @@ public sealed class AiOrchestratorService(
             session.AssignModel(model.Id);
         }
 
+        var clientApp = string.Equals(request.ClientApp, "teamworkspace", StringComparison.OrdinalIgnoreCase) ? "teamworkspace" : "skillbridge";
+        var clientSurfaces = AiClientToolAvailability.NormalizeSurfaces(request.ClientSurfaces);
         var allowAgentUi = config.EnableAgentUiControl && currentUser.IsAuthenticated && currentUser.UserId.HasValue;
         var authorizedTools = _tools
-            .Where(t => t.IsAuthorized(currentUser) && (!t.IsClientExecuted || allowAgentUi))
+            .Where(t => t.IsAuthorized(currentUser)
+                && (!t.IsClientExecuted || allowAgentUi)
+                && AiClientToolAvailability.IsAvailable(t, clientApp, clientSurfaces))
             .ToList();
         var toolDefinitions = authorizedTools.Select(t => new LlmToolDefinition(t.Name, t.Description, t.ParameterSchema)).ToList();
         var systemInstruction = guardrailService.BuildSystemInstruction(
@@ -425,7 +430,8 @@ public sealed class AiOrchestratorService(
             request.ClientRoute,
             request.PageTitle,
             request.ContextSnapshotJson,
-            authorizedTools.Select(t => t.Name).ToList());
+            authorizedTools.Select(t => t.Name).ToList(),
+            clientApp);
 
         // Build recent history turns (up to last 14 messages), hydrating recent attached images safely from storage
         var recentHistory = session.Messages
@@ -458,7 +464,8 @@ public sealed class AiOrchestratorService(
             request.PageTitle,
             activeRun: null,
             sw,
-            cancellationToken))
+            cancellationToken,
+            clientApp))
         {
             yield return ev;
         }
@@ -597,9 +604,11 @@ public sealed class AiOrchestratorService(
     public async IAsyncEnumerable<AiStreamEvent> StreamPreparedRunAsync(
         Guid runId,
         ICurrentUser currentUser,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        [EnumeratorCancellation] CancellationToken cancellationToken,
+        IReadOnlyCollection<string>? surfaces = null)
     {
         var sw = Stopwatch.StartNew();
+        var clientSurfaces = AiClientToolAvailability.NormalizeSurfaces(surfaces);
         var run = await aiRepository.GetAgentRunAsync(runId, cancellationToken);
         if (run is null || !currentUser.IsAuthenticated || !currentUser.UserId.HasValue || run.UserId != currentUser.UserId.Value)
         {
@@ -640,9 +649,16 @@ public sealed class AiOrchestratorService(
             yield break;
         }
 
+        var clientApp = string.Equals(run.ClientApp, "teamworkspace", StringComparison.OrdinalIgnoreCase) ? "teamworkspace" : "skillbridge";
         var allowAgentUi = config.EnableAgentUiControl;
+        var turns = DeserializeTurns(run.TurnsJson);
+        // Lượt chạy đã dùng iot_* thì giữ nguyên định nghĩa các công cụ đó dù người dùng vừa rời IoT Lab,
+        // để lịch sử tool-call gửi lên nhà cung cấp LLM luôn khớp với danh sách công cụ.
+        var iotAlreadyUsed = turns.Any(t => AiClientToolAvailability.IsIotTool(t.ToolName));
         var authorizedTools = _tools
-            .Where(t => t.IsAuthorized(currentUser) && (!t.IsClientExecuted || allowAgentUi))
+            .Where(t => t.IsAuthorized(currentUser)
+                && (!t.IsClientExecuted || allowAgentUi)
+                && AiClientToolAvailability.IsAvailable(t, clientApp, clientSurfaces, iotAlreadyUsed))
             .ToList();
         var toolDefinitions = authorizedTools.Select(t => new LlmToolDefinition(t.Name, t.Description, t.ParameterSchema)).ToList();
         var systemInstruction = guardrailService.BuildSystemInstruction(
@@ -653,9 +669,9 @@ public sealed class AiOrchestratorService(
             run.ClientRoute,
             run.PageTitle,
             null,
-            authorizedTools.Select(t => t.Name).ToList());
+            authorizedTools.Select(t => t.Name).ToList(),
+            clientApp);
 
-        var turns = DeserializeTurns(run.TurnsJson);
         yield return new AiStreamEvent("mascot_state", new { state = "thinking", label = $"{userPrefs?.AssistantName ?? "Cú Trí Tuệ"} đang tiếp tục thao tác (bước {run.StepCount + 1})..." });
 
         await foreach (var ev in RunAgentLoopAsync(
@@ -673,7 +689,8 @@ public sealed class AiOrchestratorService(
             run.PageTitle,
             run,
             sw,
-            cancellationToken))
+            cancellationToken,
+            clientApp))
         {
             yield return ev;
         }
@@ -739,7 +756,8 @@ public sealed class AiOrchestratorService(
         string? pageTitle,
         AiAgentRun? activeRun,
         Stopwatch sw,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        [EnumeratorCancellation] CancellationToken cancellationToken,
+        string clientApp = "skillbridge")
     {
         var collectedUiActions = new List<AiUiActionCommand>();
         var collectedCards = new List<AiInteractiveCardPayload>();
@@ -1051,7 +1069,7 @@ public sealed class AiOrchestratorService(
                     if (string.Equals(call.Name, "ui_navigate", StringComparison.OrdinalIgnoreCase))
                     {
                         var rawPath = AiToolSchemaHelper.GetString(call.Arguments, "path");
-                        var (isValid, _, navError) = AiAgentSafetyRules.ValidateUiNavigateRoute(rawPath, currentUser);
+                        var (isValid, _, navError) = AiAgentSafetyRules.ValidateUiNavigateRoute(rawPath, currentUser, clientApp);
                         if (!isValid)
                         {
                             var errJson = JsonSerializer.Serialize(new { error = navError ?? "Đường dẫn không hợp lệ." }, CamelJson);
@@ -1074,7 +1092,7 @@ public sealed class AiOrchestratorService(
 
                     if (activeRun is null)
                     {
-                        activeRun = new AiAgentRun(session.Id, currentUser.UserId.Value, model.Id, "[]", clientRoute, pageTitle);
+                        activeRun = new AiAgentRun(session.Id, currentUser.UserId.Value, model.Id, "[]", clientRoute, pageTitle, clientApp: clientApp);
                         await aiRepository.AddAgentRunAsync(activeRun, cancellationToken);
                     }
 
@@ -1246,7 +1264,7 @@ public sealed class AiOrchestratorService(
             finalClean = "Mình đã kiểm tra thông tin hệ thống và hoàn tất các bước hỗ trợ cho bạn rồi nhé!";
         }
 
-        if (collectedUiActions.Count > 0 || collectedCards.Any(c => c.CardType != "ACTION_CONFIRM") || toolTrace.Any(t => t?.ToolName?.StartsWith("ui_", StringComparison.OrdinalIgnoreCase) == true && t.Success))
+        if (collectedUiActions.Count > 0 || collectedCards.Any(c => c.CardType != "ACTION_CONFIRM") || toolTrace.Any(t => AiClientToolAvailability.IsBrowserTool(t?.ToolName) && t!.Success))
         {
             if (finalMood == "speaking") finalMood = "celebrating";
         }
@@ -1417,7 +1435,7 @@ public sealed class AiOrchestratorService(
             _ => $"Giải thích thật dễ hiểu, thực tế và gắn với ngữ cảnh DNTU SkillBridge đoạn nội dung sau:\n\n{contextText}",
         };
 
-        var sys = guardrailService.BuildSystemInstruction(config, currentUser, userPrefs, actorRole, request.ClientRoute, "Trợ lý nhanh Inline", null, []);
+        var sys = guardrailService.BuildSystemInstruction(config, currentUser, userPrefs, actorRole, request.ClientRoute, "Trợ lý nhanh Inline", null, [], request.ClientApp);
         var llmReq = new LlmCompletionRequest(model, sys, [new LlmConversationTurn("user", prompt)], [], config.Temperature, Math.Min(config.MaxOutputTokens, 1200));
 
         var sb = new StringBuilder();
@@ -2055,6 +2073,13 @@ public sealed class AiOrchestratorService(
         "ui_press_key" => "Đang nhấn phím thao tác...",
         "ui_scroll" => "Đang cuộn trang xem thêm nội dung...",
         "ui_navigate" => "Đang điều hướng tới trang đích...",
+        "ui_drag" => "Đang kéo thả phần tử trên giao diện...",
+        "iot_read" => "Đang đọc trạng thái IoT Lab...",
+        "iot_catalog" => "Đang tra danh mục linh kiện...",
+        "iot_circuit" => "Đang kéo thả linh kiện và nối dây...",
+        "iot_code" => "Đang viết code Arduino...",
+        "iot_sim" => "Đang điều khiển mô phỏng...",
+        "iot_interact" => "Đang tác động lên linh kiện...",
         _ => "Đang xử lý dữ liệu hệ thống...",
     };
 
@@ -2151,6 +2176,8 @@ public sealed class AiOrchestratorService(
         return new AiPendingActionSummary(a.Id, a.ToolName, a.Title, a.Summary, a.RiskLevel, a.Status.ToString(), diff, a.ExpiresAt, a.AgentRunId);
     }
 
+    private const int KeepFullIotToolTurns = 4;
+
     public static List<LlmConversationTurn> CompressOlderToolTurns(
         IReadOnlyList<LlmConversationTurn> turns,
         IReadOnlyDictionary<string, string>? summariesByCallId)
@@ -2167,14 +2194,36 @@ public sealed class AiOrchestratorService(
             }
         }
 
+        // Kết quả iot_* (code, tóm tắt mạch, lỗi biên dịch) cần cho vài bước kế tiếp nên giữ nguyên
+        // KeepFullIotToolTurns kết quả gần nhất; các kết quả cũ hơn mới rút gọn thành một dòng tóm tắt.
+        var iotCutoffIndex = -1;
+        var iotSeen = 0;
+        for (var i = turns.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(turns[i].Role, "tool", StringComparison.OrdinalIgnoreCase)
+                && AiClientToolAvailability.IsIotTool(turns[i].ToolName))
+            {
+                iotSeen++;
+                if (iotSeen == KeepFullIotToolTurns)
+                {
+                    iotCutoffIndex = i;
+                    break;
+                }
+            }
+        }
+
         var result = new List<LlmConversationTurn>(turns.Count);
         for (var i = 0; i < turns.Count; i++)
         {
             var turn = turns[i];
-            if (i < lastUiToolIndex
-                && string.Equals(turn.Role, "tool", StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrEmpty(turn.ToolName)
-                && turn.ToolName!.StartsWith("ui_", StringComparison.OrdinalIgnoreCase))
+            var isToolTurn = string.Equals(turn.Role, "tool", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(turn.ToolName);
+            var compressUi = isToolTurn
+                && i < lastUiToolIndex
+                && turn.ToolName!.StartsWith("ui_", StringComparison.OrdinalIgnoreCase);
+            var compressIot = isToolTurn
+                && i < iotCutoffIndex
+                && AiClientToolAvailability.IsIotTool(turn.ToolName);
+            if (compressUi || compressIot)
             {
                 var summary = turn.ToolCallId is not null
                     && summariesByCallId is not null

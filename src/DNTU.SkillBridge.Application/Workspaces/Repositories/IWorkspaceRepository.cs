@@ -33,7 +33,9 @@ public sealed record WorkspaceProjectSummaryRow(
     string? CompanyName = null,
     string? CompanyLogoUrl = null,
     IReadOnlyCollection<string>? IllustrationUrls = null,
-    string? SupervisorStatus = null);
+    string? SupervisorStatus = null,
+    int TotalTaskCount = 0,
+    int DoneTaskCount = 0);
 
 /// <summary>Read and write data operations for the workspace feature.</summary>
 public interface IWorkspaceRepository
@@ -43,6 +45,10 @@ public interface IWorkspaceRepository
     Task<int> CountActiveMembersAsync(Guid projectId, CancellationToken cancellationToken);
 
     Task<int> CountOpenTasksAsync(Guid projectId, CancellationToken cancellationToken);
+
+    Task<int> CountTotalTasksAsync(Guid projectId, CancellationToken cancellationToken);
+
+    Task<int> CountDoneTasksAsync(Guid projectId, CancellationToken cancellationToken);
 
     Task<int> CountOverdueTasksAsync(Guid projectId, DateTimeOffset now, CancellationToken cancellationToken);
 
