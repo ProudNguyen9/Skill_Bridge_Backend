@@ -1,0 +1,247 @@
+using System.Text.Json;
+
+namespace DNTU.SkillBridge.Application.AiAssistant.Tools;
+
+/// <summary>
+/// Quy tắc cấp công cụ chạy trên trình duyệt theo ứng dụng gọi (clientApp) và bề mặt đang mở (clientSurfaces).
+/// Client SkillBridge giữ nguyên đúng 7 công cụ ui_* cũ; ui_drag và iot_* chỉ dành cho DNTU TeamWorkspace.
+/// </summary>
+public static class AiClientToolAvailability
+{
+    public const string TeamWorkspaceApp = "teamworkspace";
+    public const string IotLabSurface = "iot-lab";
+    public const string IotToolPrefix = "iot_";
+    public const string UiDragToolName = "ui_drag";
+
+    private static readonly string[] TeamWorkspaceHiddenTools = ["navigate_and_spotlight_ui", "prefill_ui_form"];
+
+    public static bool IsTeamWorkspace(string? clientApp) =>
+        string.Equals(clientApp, TeamWorkspaceApp, StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsIotTool(string? toolName) =>
+        !string.IsNullOrEmpty(toolName) && toolName.StartsWith(IotToolPrefix, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Công cụ thực thi ở trình duyệt (ui_* hoặc iot_*) — dùng cho nén lịch sử và nhãn trạng thái.</summary>
+    public static bool IsBrowserTool(string? toolName) =>
+        !string.IsNullOrEmpty(toolName)
+        && (toolName.StartsWith("ui_", StringComparison.OrdinalIgnoreCase) || IsIotTool(toolName));
+
+    public static IReadOnlyCollection<string> NormalizeSurfaces(IEnumerable<string>? surfaces) =>
+        surfaces is null
+            ? []
+            : surfaces
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s.Trim().ToLowerInvariant())
+                .Where(s => s.Length <= 40)
+                .Distinct(StringComparer.Ordinal)
+                .Take(8)
+                .ToArray();
+
+    public static bool HasIotSurface(IEnumerable<string>? surfaces) =>
+        surfaces?.Any(s => string.Equals(s?.Trim(), IotLabSurface, StringComparison.OrdinalIgnoreCase)) == true;
+
+    // iotAlreadyUsedInRun: Lượt chạy đã từng gọi iot_* — giữ nguyên định nghĩa để lịch sử tool-call hợp lệ với nhà cung cấp LLM.
+    public static bool IsAvailable(IAiTool tool, string? clientApp, IEnumerable<string>? surfaces, bool iotAlreadyUsedInRun = false)
+    {
+        var teamWorkspace = IsTeamWorkspace(clientApp);
+        if (teamWorkspace && TeamWorkspaceHiddenTools.Contains(tool.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (string.Equals(tool.Name, UiDragToolName, StringComparison.OrdinalIgnoreCase))
+        {
+            return teamWorkspace;
+        }
+
+        if (IsIotTool(tool.Name))
+        {
+            return teamWorkspace && (iotAlreadyUsedInRun || HasIotSurface(surfaces));
+        }
+
+        return true;
+    }
+}
+
+/// <summary>Kéo thả phần tử trên giao diện TeamWorkspace (Kanban, lịch, Gantt, dashboard, sidebar).</summary>
+public sealed class UiDragTool : ClientUiAgentToolBase
+{
+    public override string Name => AiClientToolAvailability.UiDragToolName;
+    public override string Description => "Kéo thả phần tử [fromRef] sang đích [toRef] (thẻ Kanban sang cột khác, công việc sang ô ngày trên Lịch, sắp xếp lại mục) hoặc kéo lệch dx/dy pixel (thanh Gantt: dx dương = lùi ngày về sau). Phần tử kéo được có nhãn 'kéo được', đích thả có nhãn 'vùng thả' trong ảnh chụp trang. Trả về ảnh chụp trang mới để kiểm tra kết quả.";
+    public override JsonElement ParameterSchema => AiToolSchemaHelper.ParseSchema("""
+        {
+          "type": "object",
+          "properties": {
+            "fromRef": { "type": "integer", "description": "Số thứ tự [n] của phần tử cần kéo, lấy từ ảnh chụp trang mới nhất." },
+            "toRef": { "type": "integer", "description": "Số thứ tự [n] của đích thả (cột, ô ngày, mục khác). Bỏ trống nếu dùng dx/dy." },
+            "dx": { "type": "integer", "description": "Số pixel kéo theo chiều ngang (dương = sang phải). Chỉ dùng khi không có toRef." },
+            "dy": { "type": "integer", "description": "Số pixel kéo theo chiều dọc (dương = xuống dưới). Chỉ dùng khi không có toRef." },
+            "position": { "type": "string", "enum": ["before", "after", "inside"], "description": "Vị trí thả so với đích: trước, sau hoặc vào trong (mặc định inside)." },
+            "reason": { "type": "string", "description": "Mô tả ngắn tiếng Việt về thao tác kéo thả." }
+          },
+          "required": ["fromRef"]
+        }
+        """);
+}
+
+public sealed class IotReadTool : ClientUiAgentToolBase
+{
+    public override string Name => "iot_read";
+    public override string Description => "Đọc trạng thái IoT Lab đang mở: tổng quan (board, linh kiện, dây, net, file, trạng thái mô phỏng), code theo số dòng, log biên dịch, serial, mức chân GPIO, kết quả chấm bài. Luôn gọi trước khi sửa mạch/code để biết id linh kiện và tên chân hiện có.";
+    public override JsonElement ParameterSchema => AiToolSchemaHelper.ParseSchema("""
+        {
+          "type": "object",
+          "properties": {
+            "sections": {
+              "type": "array",
+              "description": "Các phần cần đọc. Mặc định ['overview'].",
+              "items": { "type": "string", "enum": ["overview", "code", "build_log", "serial", "pins", "grade", "mqtt"] }
+            },
+            "file": { "type": "string", "description": "Tên file cần đọc khi sections có 'code' (mặc định sketch.ino)." },
+            "fromLine": { "type": "integer", "description": "Dòng bắt đầu (từ 1) khi đọc code." },
+            "toLine": { "type": "integer", "description": "Dòng kết thúc khi đọc code (mỗi lần tối đa 160 dòng)." },
+            "tail": { "type": "integer", "description": "Số dòng cuối cần lấy cho build_log/serial/mqtt (mặc định 40, tối đa 120)." },
+            "reason": { "type": "string", "description": "Mô tả ngắn tiếng Việt." }
+          }
+        }
+        """);
+}
+
+public sealed class IotCatalogTool : ClientUiAgentToolBase
+{
+    public override string Name => "iot_catalog";
+    public override string Description => "Tra danh mục linh kiện IoT Lab. Không truyền gì để lấy danh sách loại linh kiện; truyền query để tìm theo tên; truyền types để lấy chi tiết từng loại (tên chân chính xác, vai trò chân, thuộc tính chỉnh được, mức mô phỏng thật/hành vi). BẮT BUỘC tra chân trước khi nối dây một loại linh kiện chưa biết.";
+    public override JsonElement ParameterSchema => AiToolSchemaHelper.ParseSchema("""
+        {
+          "type": "object",
+          "properties": {
+            "query": { "type": "string", "description": "Từ khóa tìm theo tên hoặc mã loại, ví dụ 'led', 'siêu âm', 'dht'." },
+            "types": { "type": "array", "description": "Danh sách mã loại cần xem chi tiết chân, ví dụ ['esp32-devkit','led'].", "items": { "type": "string" } },
+            "reason": { "type": "string", "description": "Mô tả ngắn tiếng Việt." }
+          }
+        }
+        """);
+}
+
+public sealed class IotCircuitTool : ClientUiAgentToolBase
+{
+    public override string Name => "iot_circuit";
+    public override string Description => "Sửa mạch IoT Lab theo MỘT LÔ thao tác (người dùng thấy Cú kéo thả linh kiện và nối dây). Gộp mọi thao tác liên quan vào một lần gọi: thêm linh kiện rồi nối dây ngay trong cùng lô bằng id tự đặt. Chân viết dạng 'idLinhKiện:tênChân' (ví dụ 'esp:GPIO2', 'led1:A'). Cả lô là một bước hoàn tác. Kết quả trả về danh sách lỗi (nếu có), net sau khi sửa và cảnh báo mạch.";
+    public override JsonElement ParameterSchema => AiToolSchemaHelper.ParseSchema("""
+        {
+          "type": "object",
+          "properties": {
+            "ops": {
+              "type": "array",
+              "description": "Danh sách thao tác thực hiện tuần tự (tối đa 40).",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "op": { "type": "string", "enum": ["add_part", "move_part", "remove_part", "set_prop", "connect", "disconnect", "auto_layout"], "description": "Loại thao tác." },
+                  "id": { "type": "string", "description": "Id linh kiện. Với add_part: id muốn đặt (chữ thường, số, gạch dưới; ví dụ 'led1'); bỏ trống thì tự sinh." },
+                  "type": { "type": "string", "description": "Mã loại linh kiện cho add_part (lấy từ iot_catalog), ví dụ 'esp32-devkit', 'led', 'resistor', 'button'." },
+                  "x": { "type": "integer", "description": "Tọa độ x trên mạch (tùy chọn; bỏ trống để tự xếp chỗ trống)." },
+                  "y": { "type": "integer", "description": "Tọa độ y trên mạch (tùy chọn)." },
+                  "props": { "type": "string", "description": "Thuộc tính ban đầu cho add_part, viết dạng chuỗi JSON, ví dụ '{\"color\":\"green\"}'." },
+                  "prop": { "type": "string", "description": "Tên thuộc tính cho set_prop, ví dụ 'color', 'ohms', 'distance'." },
+                  "value": { "type": "string", "description": "Giá trị thuộc tính cho set_prop (số viết dạng chuỗi)." },
+                  "from": { "type": "string", "description": "Chân đầu của dây cho connect/disconnect, dạng 'id:chân'." },
+                  "to": { "type": "string", "description": "Chân cuối của dây cho connect/disconnect, dạng 'id:chân'." },
+                  "color": { "type": "string", "description": "Màu dây (mã hex) cho connect, tùy chọn." }
+                },
+                "required": ["op"]
+              }
+            },
+            "reason": { "type": "string", "description": "Mô tả ngắn tiếng Việt về mục đích của lô thao tác." }
+          },
+          "required": ["ops"]
+        }
+        """);
+}
+
+public sealed class IotCodeTool : ClientUiAgentToolBase
+{
+    public override string Name => "iot_code";
+    public override string Description => "Sửa code Arduino trong IoT Lab theo MỘT LÔ thao tác (người dùng thấy Cú gõ code vào trình soạn thảo). Dùng write_file cho file mới hoặc ngắn (tối đa khoảng 120 dòng mỗi lần; file dài hơn thì viết phần đầu rồi dùng append). Dùng replace_text (tìm–thay đúng một chỗ) hoặc replace_lines để sửa một đoạn mà không ghi lại cả file. Trong chuỗi C dùng \\n như code Arduino bình thường. Kết quả trả về số dòng từng file và lỗi nếu thao tác không khớp.";
+    public override JsonElement ParameterSchema => AiToolSchemaHelper.ParseSchema("""
+        {
+          "type": "object",
+          "properties": {
+            "ops": {
+              "type": "array",
+              "description": "Danh sách thao tác thực hiện tuần tự (tối đa 12).",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "op": { "type": "string", "enum": ["write_file", "append", "replace_text", "replace_lines", "delete_file", "open_file", "set_libs"], "description": "Loại thao tác." },
+                  "file": { "type": "string", "description": "Tên file (mặc định sketch.ino). File mới chỉ gồm chữ, số, dấu chấm, gạch; đuôi .ino/.h/.cpp." },
+                  "content": { "type": "string", "description": "Nội dung cho write_file (toàn bộ file), append (nối vào cuối) hoặc replace_lines (đoạn thay thế)." },
+                  "find": { "type": "string", "description": "Đoạn văn bản cần tìm cho replace_text — phải khớp chính xác và chỉ xuất hiện đúng một lần." },
+                  "replace": { "type": "string", "description": "Đoạn thay thế cho replace_text." },
+                  "fromLine": { "type": "integer", "description": "Dòng bắt đầu (từ 1) cho replace_lines." },
+                  "toLine": { "type": "integer", "description": "Dòng kết thúc (bao gồm) cho replace_lines." },
+                  "libs": { "type": "string", "description": "Danh sách thư viện Arduino cho set_libs, cách nhau bởi dấu phẩy, ví dụ 'Servo,DHT sensor library'." }
+                },
+                "required": ["op"]
+              }
+            },
+            "reason": { "type": "string", "description": "Mô tả ngắn tiếng Việt về thay đổi code." }
+          },
+          "required": ["ops"]
+        }
+        """);
+}
+
+public sealed class IotSimTool : ClientUiAgentToolBase
+{
+    public override string Name => "iot_sim";
+    public override string Description => "Điều khiển mô phỏng IoT Lab: run (biên dịch và chạy — chờ tới khi chạy hoặc lỗi, trả về lỗi biên dịch dạng file:dòng nếu có), stop, restart, status (xem đang biên dịch/chạy/lỗi), grade (chấm bài theo tiêu chí bài lab đang nạp, chỉ khi đang chạy), save (lưu lên máy chủ), load_lab (nạp bài lab mẫu — GHI ĐÈ toàn bộ mạch và code, hệ thống sẽ hỏi người dùng), undo, redo.";
+    public override JsonElement ParameterSchema => AiToolSchemaHelper.ParseSchema("""
+        {
+          "type": "object",
+          "properties": {
+            "action": { "type": "string", "enum": ["run", "stop", "restart", "status", "grade", "save", "load_lab", "undo", "redo"], "description": "Hành động cần thực hiện." },
+            "labId": { "type": "string", "description": "Mã bài lab mẫu cho load_lab hoặc để chấm theo tiêu chí bài đó khi grade (ví dụ 'blink', 'btn-led', 'ultrasonic')." },
+            "waitSeconds": { "type": "integer", "description": "Số giây tối đa chờ kết quả cho run/restart (mặc định 75, tối đa 100). Nếu hết thời gian mà vẫn đang biên dịch, gọi lại với action='status'." },
+            "reason": { "type": "string", "description": "Mô tả ngắn tiếng Việt." }
+          },
+          "required": ["action"]
+        }
+        """);
+}
+
+public sealed class IotInteractTool : ClientUiAgentToolBase
+{
+    public override string Name => "iot_interact";
+    public override string Description => "Tác động lên linh kiện như người dùng khi mô phỏng ĐANG CHẠY, theo một lô hành động: nhấn nút, đặt giá trị cảm biến (khoảng cách, nhiệt độ, độ ẩm, biến trở...), bật/tắt cảm biến số, bấm phím keypad, bấm nút remote hồng ngoại, quẹt thẻ RFID, gửi serial, publish MQTT, chờ, đo điện áp. Kết quả trả về các dòng serial mới và mức chân GPIO sau khi tác động.";
+    public override JsonElement ParameterSchema => AiToolSchemaHelper.ParseSchema("""
+        {
+          "type": "object",
+          "properties": {
+            "actions": {
+              "type": "array",
+              "description": "Danh sách hành động thực hiện tuần tự (tối đa 12).",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": { "type": "string", "enum": ["press_button", "set_value", "toggle", "keypad", "ir_remote", "rfid_tap", "serial_write", "mqtt_publish", "wait", "measure"], "description": "Loại hành động." },
+                  "part": { "type": "string", "description": "Id linh kiện bị tác động (nút, cảm biến, keypad, thẻ RFID...)." },
+                  "prop": { "type": "string", "description": "Tên thuộc tính cho set_value/toggle, ví dụ 'distance', 'temp', 'hum', 'value', 'lux', 'on'." },
+                  "value": { "type": "string", "description": "Giá trị cho set_value (số viết dạng chuỗi) hoặc mã hex NEC cho ir_remote." },
+                  "key": { "type": "string", "description": "Phím cho keypad (0-9, A-D, *, #) hoặc nhãn nút remote cho ir_remote." },
+                  "text": { "type": "string", "description": "Chuỗi gửi vào serial cho serial_write." },
+                  "topic": { "type": "string", "description": "Topic MQTT cho mqtt_publish." },
+                  "payload": { "type": "string", "description": "Nội dung MQTT cho mqtt_publish." },
+                  "ms": { "type": "integer", "description": "Số mili-giây: thời gian giữ nút cho press_button (mặc định 250) hoặc thời gian chờ cho wait (tối đa 5000)." },
+                  "pin": { "type": "string", "description": "Chân đo que đỏ cho measure, dạng 'id:chân'." },
+                  "pin2": { "type": "string", "description": "Chân đo que đen cho measure (bỏ trống = so với GND)." }
+                },
+                "required": ["type"]
+              }
+            },
+            "reason": { "type": "string", "description": "Mô tả ngắn tiếng Việt." }
+          },
+          "required": ["actions"]
+        }
+        """);
+}

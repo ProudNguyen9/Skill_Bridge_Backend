@@ -6,13 +6,25 @@ using DNTU.SkillBridge.Domain.Workspaces;
 
 namespace DNTU.SkillBridge.Application.Workspaces;
 
-public sealed class TaskCollaborationService(ITaskCollaborationRepository collaborationRepository, IProjectAccessService projectAccessService, IProjectActivityWriter activityWriter, IUnitOfWork unitOfWork)
+public sealed class TaskCollaborationService(
+    ITaskCollaborationRepository collaborationRepository,
+    IProjectAccessService projectAccessService,
+    IProjectActivityWriter activityWriter,
+    IUnitOfWork unitOfWork,
+    ITeamWorkspaceForwarder? forwarder = null)
     : ITaskCollaborationService
 {
     public async Task<TaskCommentResponse?> AddCommentAsync(ICurrentUser currentUser, Guid taskId, CreateTaskCommentRequest request, CancellationToken cancellationToken)
     {
         var task = await AccessibleTaskAsync(currentUser, taskId, cancellationToken);
         if (task is null || currentUser.UserId is not Guid userId) return null;
+        if (forwarder is not null && await forwarder.GetActiveLinkAsync(task.ProjectId, cancellationToken) is not null)
+        {
+            var fwd = await forwarder.AddCommentAsync(task.ProjectId, taskId, userId, request.Content, cancellationToken);
+            if (fwd.Status != ForwardStatus.Success || fwd.Id is not { } cid) return null;
+            var list = await collaborationRepository.ListCommentsAsync(taskId, cancellationToken);
+            return list.FirstOrDefault(c => c.Id == cid);
+        }
         var comment = new TaskComment(task.Id, userId, request.Content);
         collaborationRepository.AddComment(comment);
         activityWriter.Append(task.ProjectId, "TASK_COMMENT_CREATED", userId, new { taskId = task.Id, commentId = comment.Id });
@@ -32,6 +44,11 @@ public sealed class TaskCollaborationService(ITaskCollaborationRepository collab
         if (task is null || currentUser.UserId is not Guid userId) return false;
         var comment = await collaborationRepository.FindCommentAsync(commentId, taskId, cancellationToken);
         if (comment is null || (comment.AuthorUserId != userId && !await CanManageAsync(currentUser, task.ProjectId, cancellationToken))) return false;
+        if (forwarder is not null && await forwarder.GetActiveLinkAsync(task.ProjectId, cancellationToken) is not null)
+        {
+            var fwd = await forwarder.DeleteCommentAsync(task.ProjectId, taskId, commentId, userId, cancellationToken);
+            return fwd.Status == ForwardStatus.Success;
+        }
         collaborationRepository.RemoveComment(comment);
         activityWriter.Append(task.ProjectId, "TASK_COMMENT_DELETED", userId, new { taskId = task.Id, commentId });
         await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -43,6 +60,14 @@ public sealed class TaskCollaborationService(ITaskCollaborationRepository collab
         var task = await AccessibleTaskAsync(currentUser, taskId, cancellationToken);
         if (task is null) return (TaskCollaborationOutcome.NotFound, null);
         if (currentUser.UserId is not Guid userId) return (TaskCollaborationOutcome.Forbidden, null);
+        if (forwarder is not null && await forwarder.GetActiveLinkAsync(task.ProjectId, cancellationToken) is not null)
+        {
+            var fwd = await forwarder.AddChecklistItemAsync(task.ProjectId, taskId, userId, request.Title, request.Version, cancellationToken);
+            if (fwd.Status != ForwardStatus.Success || fwd.Id is not { } iid)
+                return (ToCollabOutcome(fwd.Status), null);
+            var created = await collaborationRepository.FindChecklistItemAsync(iid, cancellationToken);
+            return created is null ? (TaskCollaborationOutcome.Unavailable, null) : (TaskCollaborationOutcome.Success, Map(created));
+        }
         try { task.UpdateChecklistVersion(request.Version); }
         catch (InvalidOperationException) { return (TaskCollaborationOutcome.Conflict, null); }
 
@@ -69,6 +94,15 @@ public sealed class TaskCollaborationService(ITaskCollaborationRepository collab
         var task = await AccessibleTaskAsync(currentUser, item.ProjectTaskId, cancellationToken);
         if (task is null) return (TaskCollaborationOutcome.NotFound, null);
         if (currentUser.UserId is not Guid userId) return (TaskCollaborationOutcome.Forbidden, null);
+        if (forwarder is not null && await forwarder.GetActiveLinkAsync(task.ProjectId, cancellationToken) is not null)
+        {
+            var fwd = await forwarder.UpdateChecklistItemAsync(task.ProjectId, task.Id, itemId, userId, request.Title, request.IsCompleted, request.Version, cancellationToken);
+            if (fwd.Status != ForwardStatus.Success)
+                return (ToCollabOutcome(fwd.Status), null);
+            var updated = await collaborationRepository.ListChecklistItemsAsync(task.Id, cancellationToken);
+            var match = updated.FirstOrDefault(x => x.Id == itemId);
+            return match is null ? (TaskCollaborationOutcome.Unavailable, null) : (TaskCollaborationOutcome.Success, match);
+        }
         try
         {
             task.UpdateChecklistVersion(request.Version);
@@ -90,6 +124,11 @@ public sealed class TaskCollaborationService(ITaskCollaborationRepository collab
         var task = await AccessibleTaskAsync(currentUser, item.ProjectTaskId, cancellationToken);
         if (task is null) return TaskCollaborationOutcome.NotFound;
         if (currentUser.UserId is not Guid userId) return TaskCollaborationOutcome.Forbidden;
+        if (forwarder is not null && await forwarder.GetActiveLinkAsync(task.ProjectId, cancellationToken) is not null)
+        {
+            var fwd = await forwarder.DeleteChecklistItemAsync(task.ProjectId, task.Id, itemId, userId, version, cancellationToken);
+            return ToCollabOutcome(fwd.Status);
+        }
         try { task.UpdateChecklistVersion(version); }
         catch (InvalidOperationException) { return TaskCollaborationOutcome.Conflict; }
 
@@ -100,6 +139,15 @@ public sealed class TaskCollaborationService(ITaskCollaborationRepository collab
 
         return TaskCollaborationOutcome.Success;
     }
+
+    private static TaskCollaborationOutcome ToCollabOutcome(ForwardStatus status) => status switch
+    {
+        ForwardStatus.Success => TaskCollaborationOutcome.Success,
+        ForwardStatus.NotFound => TaskCollaborationOutcome.NotFound,
+        ForwardStatus.Forbidden => TaskCollaborationOutcome.Forbidden,
+        ForwardStatus.Conflict => TaskCollaborationOutcome.Conflict,
+        _ => TaskCollaborationOutcome.Unavailable,
+    };
 
     public async Task<PagedResponse<ProjectTaskResponse>?> GetMyStudentTasksAsync(ICurrentUser currentUser, TaskListQuery query, CancellationToken cancellationToken)
     {

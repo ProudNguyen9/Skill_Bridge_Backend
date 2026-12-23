@@ -650,6 +650,7 @@ public sealed class AiAgentRun : AuditableEntity
     public string ToolTraceJson { get; private set; } = "[]";
     public string? ClientRoute { get; private set; }
     public string? PageTitle { get; private set; }
+    public string ClientApp { get; private set; } = "skillbridge";
     public int StepCount { get; private set; }
     public int PromptTokens { get; private set; }
     public int CompletionTokens { get; private set; }
@@ -667,7 +668,8 @@ public sealed class AiAgentRun : AuditableEntity
         string turnsJson,
         string? clientRoute = null,
         string? pageTitle = null,
-        TimeSpan? ttl = null)
+        TimeSpan? ttl = null,
+        string? clientApp = null)
     {
         SessionId = sessionId;
         UserId = userId;
@@ -678,6 +680,7 @@ public sealed class AiAgentRun : AuditableEntity
         ToolTraceJson = "[]";
         ClientRoute = clientRoute;
         PageTitle = pageTitle;
+        ClientApp = string.Equals(clientApp, "teamworkspace", StringComparison.OrdinalIgnoreCase) ? "teamworkspace" : "skillbridge";
         ExpiresAt = DateTimeOffset.UtcNow.Add(ttl ?? DefaultIdleTtl);
     }
 

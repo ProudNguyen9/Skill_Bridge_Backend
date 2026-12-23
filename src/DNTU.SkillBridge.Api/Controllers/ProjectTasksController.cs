@@ -73,6 +73,7 @@ public sealed class ProjectTasksController(
             ProjectTaskOutcome.NotFound => NotFound(),
             ProjectTaskOutcome.Forbidden => Forbid(),
             ProjectTaskOutcome.Conflict => Conflict(),
+            ProjectTaskOutcome.Unavailable => StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Không gian làm việc tạm thời không khả dụng." }),
             _ => BadRequest()
         };
     }
@@ -109,6 +110,7 @@ public sealed class ProjectTasksController(
         ProjectTaskOutcome.NotFound => NotFound(),
         ProjectTaskOutcome.Forbidden => Forbid(),
         ProjectTaskOutcome.Conflict => Conflict(),
+        ProjectTaskOutcome.Unavailable => StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Không gian làm việc tạm thời không khả dụng." }),
         _ => BadRequest()
     };
 

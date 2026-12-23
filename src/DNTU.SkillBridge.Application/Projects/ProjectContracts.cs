@@ -148,7 +148,10 @@ public sealed record CompanyProjectListItemResponse(
     string? SupervisorName = null,
     string? SupervisorTitle = null,
     string? SupervisorStatus = null,
-    Guid? CompanyOwnerUserId = null);
+    Guid? CompanyOwnerUserId = null,
+    string? TwWorkspaceSlug = null,
+    Guid? TwProjectId = null,
+    string? TwLinkStatus = null);
 
 public sealed record CompanyProjectDetailResponse(
     Guid Id,
@@ -184,7 +187,10 @@ public sealed record CompanyProjectDetailResponse(
     string? CompanyLogoUrl = null,
     string? SupervisorName = null,
     string? SupervisorTitle = null,
-    string? SupervisorStatus = null);
+    string? SupervisorStatus = null,
+    string? TwWorkspaceSlug = null,
+    Guid? TwProjectId = null,
+    string? TwLinkStatus = null);
 
 public sealed record ProjectSkillResponse(
     Guid SkillId,

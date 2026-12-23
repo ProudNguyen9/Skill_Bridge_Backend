@@ -233,7 +233,12 @@ public sealed class ChatService(
             row.ProjectId is null ? null : new ChatProjectSummary(row.ProjectId.Value, row.ProjectTitle ?? string.Empty),
             userSummaries,
             readStates,
-            userSummaries.Count(p => p.IsOnline));
+            userSummaries.Count(p => p.IsOnline),
+            row.OtherUserId is Guid peer && await chatRepository.HasBlockedAsync(userId, peer, cancellationToken),
+            row.IsPinned,
+            row.IsMuted,
+            row.RequestStatus?.ToString(),
+            row.PinnedMessageId);
     }
 
     public Task<int> GetTotalUnreadCountAsync(Guid userId, CancellationToken cancellationToken) =>

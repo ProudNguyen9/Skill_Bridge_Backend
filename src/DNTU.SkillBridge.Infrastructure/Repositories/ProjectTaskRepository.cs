@@ -33,6 +33,11 @@ public sealed class ProjectTaskRepository(AppDbContext dbContext) : IProjectTask
         return false;
     }
 
+    public Task<bool> IsTaskCreationRestrictedAsync(Guid userId, Guid projectId, CancellationToken cancellationToken) =>
+        dbContext.WorkspaceSettings.AnyAsync(settings => settings.ProjectId == projectId && !settings.MembersCanCreateTasks
+            && dbContext.ProjectMembers.Any(m => m.ProjectId == projectId && m.IsActive
+                && m.Student.UserId == userId && m.Role != ProjectMemberRole.LEADER), cancellationToken);
+
     public Task<int?> GetMaxBacklogSortOrderAsync(Guid projectId, CancellationToken cancellationToken) =>
         dbContext.ProjectTasks.Where(task => task.ProjectId == projectId && task.Status == ProjectTaskStatus.BACKLOG && !task.IsDeleted).Select(task => (int?)task.SortOrder).MaxAsync(cancellationToken);
 
@@ -98,6 +103,17 @@ public sealed class ProjectTaskRepository(AppDbContext dbContext) : IProjectTask
                                   AssigneeAvatarUrl = s != null ? s.AvatarUrl : null
                               }).ToListAsync(cancellationToken);
 
+        var taskIds = rawTasks.Select(t => t.Id).ToList();
+        var multiAssignees = taskIds.Count == 0
+            ? new Dictionary<Guid, List<Guid>>()
+            : (await dbContext.ProjectTaskAssignees.AsNoTracking()
+                .Where(a => taskIds.Contains(a.ProjectTaskId))
+                .OrderBy(a => a.AssignedAt)
+                .Select(a => new { a.ProjectTaskId, a.StudentId })
+                .ToListAsync(cancellationToken))
+                .GroupBy(a => a.ProjectTaskId)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.StudentId).ToList());
+
         return rawTasks.Select(t => new ProjectTaskResponse(
             t.Id,
             t.ProjectId,
@@ -111,7 +127,10 @@ public sealed class ProjectTaskRepository(AppDbContext dbContext) : IProjectTask
             t.Version,
             t.CreatedAt,
             t.AssigneeName,
-            t.AssigneeAvatarUrl
+            t.AssigneeAvatarUrl,
+            multiAssignees.TryGetValue(t.Id, out var ids) && ids.Count > 0
+                ? ids
+                : (t.AssigneeStudentId.HasValue ? [t.AssigneeStudentId.Value] : [])
         )).ToList();
     }
 }

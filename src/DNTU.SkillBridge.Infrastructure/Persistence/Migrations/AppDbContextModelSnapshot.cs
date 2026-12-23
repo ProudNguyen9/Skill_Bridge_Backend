@@ -357,6 +357,13 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ClientApp")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .HasDefaultValue("skillbridge");
+
                     b.Property<string>("ClientRoute")
                         .HasMaxLength(300)
                         .HasColumnType("nvarchar(300)");
@@ -5080,6 +5087,27 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                     b.ToTable("project_tasks", (string)null);
                 });
 
+            modelBuilder.Entity("DNTU.SkillBridge.Domain.Workspaces.ProjectTaskAssignee", b =>
+                {
+                    b.Property<Guid>("ProjectTaskId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("StudentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("AssignedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid?>("AssignedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("ProjectTaskId", "StudentId");
+
+                    b.HasIndex("StudentId");
+
+                    b.ToTable("project_task_assignees", "dbo");
+                });
+
             modelBuilder.Entity("DNTU.SkillBridge.Domain.Workspaces.TaskChecklistItem", b =>
                 {
                     b.Property<Guid>("Id")
@@ -5141,6 +5169,35 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                     b.HasIndex("ProjectTaskId", "CreatedAt");
 
                     b.ToTable("task_comments", (string)null);
+                });
+
+            modelBuilder.Entity("DNTU.SkillBridge.Domain.Workspaces.WorkspaceLink", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("LinkedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<Guid>("TwProjectId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("TwWorkspaceSlug")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("ProjectId");
+
+                    b.HasIndex("TwProjectId")
+                        .IsUnique();
+
+                    b.ToTable("workspace_links", "dbo");
                 });
 
             modelBuilder.Entity("DNTU.SkillBridge.Domain.Workspaces.WorkspaceSettings", b =>
@@ -6069,6 +6126,21 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("DNTU.SkillBridge.Domain.Workspaces.ProjectTaskAssignee", b =>
+                {
+                    b.HasOne("DNTU.SkillBridge.Domain.Workspaces.ProjectTask", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectTaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("DNTU.SkillBridge.Domain.Students.StudentProfile", null)
+                        .WithMany()
+                        .HasForeignKey("StudentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("DNTU.SkillBridge.Domain.Workspaces.TaskChecklistItem", b =>
                 {
                     b.HasOne("DNTU.SkillBridge.Domain.Workspaces.ProjectTask", null)
@@ -6083,6 +6155,15 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                     b.HasOne("DNTU.SkillBridge.Domain.Workspaces.ProjectTask", null)
                         .WithMany()
                         .HasForeignKey("ProjectTaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("DNTU.SkillBridge.Domain.Workspaces.WorkspaceLink", b =>
+                {
+                    b.HasOne("DNTU.SkillBridge.Domain.Projects.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

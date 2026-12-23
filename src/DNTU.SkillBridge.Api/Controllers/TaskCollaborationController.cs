@@ -113,6 +113,7 @@ public sealed class TaskCollaborationController(
             TaskCollaborationOutcome.NotFound => NotFound(),
             TaskCollaborationOutcome.Forbidden => Forbid(),
             TaskCollaborationOutcome.Conflict => Conflict(),
+            TaskCollaborationOutcome.Unavailable => StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Không gian làm việc tạm thời không khả dụng." }),
             _ => BadRequest()
         };
     }
@@ -143,6 +144,7 @@ public sealed class TaskCollaborationController(
         TaskCollaborationOutcome.NotFound => NotFound(),
         TaskCollaborationOutcome.Forbidden => Forbid(),
         TaskCollaborationOutcome.Conflict => Conflict(),
+        TaskCollaborationOutcome.Unavailable => StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Không gian làm việc tạm thời không khả dụng." }),
         _ => BadRequest()
     };
 }

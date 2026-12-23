@@ -190,7 +190,7 @@ public sealed class AiAssistantController(
                 return BadRequest(new ProblemDetails { Status = StatusCodes.Status400BadRequest, Title = "AI_RUN_BAD_REQUEST", Detail = outcome.ErrorMessage });
         }
 
-        await WritePreparedRunSseAsync(runId, cancellationToken);
+        await WritePreparedRunSseAsync(runId, request.ClientSurfaces, cancellationToken);
         return new EmptyResult();
     }
 
@@ -464,7 +464,7 @@ public sealed class AiAssistantController(
         }
     }
 
-    private async Task WritePreparedRunSseAsync(Guid runId, CancellationToken cancellationToken)
+    private async Task WritePreparedRunSseAsync(Guid runId, IReadOnlyCollection<string>? surfaces, CancellationToken cancellationToken)
     {
         Response.StatusCode = StatusCodes.Status200OK;
         Response.ContentType = "text/event-stream; charset=utf-8";
@@ -472,7 +472,7 @@ public sealed class AiAssistantController(
         Response.Headers.Connection = "keep-alive";
         Response.Headers["X-Accel-Buffering"] = "no";
 
-        await foreach (var ev in orchestrator.StreamPreparedRunAsync(runId, currentUser, cancellationToken))
+        await foreach (var ev in orchestrator.StreamPreparedRunAsync(runId, currentUser, cancellationToken, surfaces))
         {
             var json = JsonSerializer.Serialize(ev.Data, SseJsonOptions);
             await Response.WriteAsync($"event: {ev.EventType}\ndata: {json}\n\n", cancellationToken);

@@ -46,6 +46,12 @@ public sealed class WorkspaceRepository(AppDbContext dbContext) : IWorkspaceRepo
     public Task<int> CountOpenTasksAsync(Guid projectId, CancellationToken cancellationToken) =>
         dbContext.ProjectTasks.CountAsync(item => item.ProjectId == projectId && !item.IsDeleted && item.Status != ProjectTaskStatus.DONE, cancellationToken);
 
+    public Task<int> CountTotalTasksAsync(Guid projectId, CancellationToken cancellationToken) =>
+        dbContext.ProjectTasks.CountAsync(item => item.ProjectId == projectId && !item.IsDeleted, cancellationToken);
+
+    public Task<int> CountDoneTasksAsync(Guid projectId, CancellationToken cancellationToken) =>
+        dbContext.ProjectTasks.CountAsync(item => item.ProjectId == projectId && !item.IsDeleted && item.Status == ProjectTaskStatus.DONE, cancellationToken);
+
     public Task<int> CountOverdueTasksAsync(Guid projectId, DateTimeOffset now, CancellationToken cancellationToken) =>
         dbContext.ProjectTasks.CountAsync(item => item.ProjectId == projectId && !item.IsDeleted && item.Status != ProjectTaskStatus.DONE && item.DueAt < now, cancellationToken);
 
@@ -232,7 +238,9 @@ public sealed class WorkspaceRepository(AppDbContext dbContext) : IWorkspaceRepo
                 project.IllustrationUrlsJson,
                 MemberCount = dbContext.ProjectMembers.Count(member => member.ProjectId == project.Id && member.IsActive),
                 OpenTaskCount = dbContext.ProjectTasks.Count(task => task.ProjectId == project.Id && !task.IsDeleted && task.Status != ProjectTaskStatus.DONE),
-                OverdueTaskCount = dbContext.ProjectTasks.Count(task => task.ProjectId == project.Id && !task.IsDeleted && task.Status != ProjectTaskStatus.DONE && task.DueAt < now)
+                OverdueTaskCount = dbContext.ProjectTasks.Count(task => task.ProjectId == project.Id && !task.IsDeleted && task.Status != ProjectTaskStatus.DONE && task.DueAt < now),
+                TotalTaskCount = dbContext.ProjectTasks.Count(task => task.ProjectId == project.Id && !task.IsDeleted),
+                DoneTaskCount = dbContext.ProjectTasks.Count(task => task.ProjectId == project.Id && !task.IsDeleted && task.Status == ProjectTaskStatus.DONE)
             })
             .ToListAsync(cancellationToken);
 
@@ -322,7 +330,9 @@ public sealed class WorkspaceRepository(AppDbContext dbContext) : IWorkspaceRepo
                 p.CompanyName,
                 p.CompanyLogoUrl,
                 Project.ParseIllustrationUrls(p.IllustrationUrlsJson),
-                sup?.Status
+                sup?.Status,
+                p.TotalTaskCount,
+                p.DoneTaskCount
             );
         }).ToList();
     }

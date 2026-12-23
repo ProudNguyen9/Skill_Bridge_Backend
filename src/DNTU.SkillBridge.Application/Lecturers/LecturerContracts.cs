@@ -87,7 +87,10 @@ public sealed record LecturerAssignmentResponse(
     string? LecturerAvatarUrl = null,
     string? CompanyLogoUrl = null,
     IReadOnlyCollection<string>? ProjectIllustrationUrls = null,
-    Guid? LecturerUserId = null);
+    Guid? LecturerUserId = null,
+    string? TwWorkspaceSlug = null,
+    Guid? TwProjectId = null,
+    string? TwLinkStatus = null);
 
 public sealed class CreateLecturerAssignmentRequest
 {

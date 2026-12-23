@@ -10,6 +10,9 @@ public class CreateProjectTaskRequest
     [StringLength(4000)] public string? Description { get; init; }
     public ProjectTaskPriority Priority { get; init; } = ProjectTaskPriority.MEDIUM;
     public DateTimeOffset? DueAt { get; init; }
+    [EnumDataType(typeof(ProjectTaskStatus))]
+    public ProjectTaskStatus InitialStatus { get; init; } = ProjectTaskStatus.BACKLOG;
+    public Guid? InitialAssigneeStudentId { get; init; }
 }
 
 public sealed class UpdateProjectTaskRequest : CreateProjectTaskRequest
@@ -28,6 +31,7 @@ public sealed class AssignProjectTaskRequest
 {
     [Required] public Guid Version { get; init; }
     public Guid? StudentId { get; init; }
+    public IReadOnlyList<Guid>? StudentIds { get; init; }
 }
 
 public sealed record ProjectTaskResponse(
@@ -43,5 +47,6 @@ public sealed record ProjectTaskResponse(
     Guid Version,
     DateTimeOffset CreatedAt,
     string? AssigneeName = null,
-    string? AssigneeAvatarUrl = null);
+    string? AssigneeAvatarUrl = null,
+    IReadOnlyList<Guid>? AssigneeStudentIds = null);
 public sealed record KanbanBoardResponse(Guid ProjectId, IReadOnlyDictionary<ProjectTaskStatus, IReadOnlyCollection<ProjectTaskResponse>> Columns);

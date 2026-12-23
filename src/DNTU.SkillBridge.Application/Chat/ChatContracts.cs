@@ -75,7 +75,12 @@ public sealed record ChatConversationDetailResponse(
     ChatProjectSummary? Project,
     IReadOnlyCollection<ChatUserSummary> Participants,
     IReadOnlyCollection<ParticipantReadState> ReadStates,
-    int OnlineCount);
+    int OnlineCount,
+    bool IsBlocked,
+    bool IsPinned,
+    bool IsMuted,
+    string? RequestStatus,
+    Guid? PinnedMessageId);
 
 public sealed record ChatMessagesPageResponse(
     Guid ConversationId,

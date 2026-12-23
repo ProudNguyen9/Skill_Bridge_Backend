@@ -489,10 +489,18 @@ public sealed class LecturerRepository(AppDbContext dbContext) : ILecturerReposi
             ? new Dictionary<Guid, string>()
             : await dbContext.Users.AsNoTracking().Where(u => inviterIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.DisplayName, cancellationToken);
 
+        var workspaceLinks = projectIds.Count == 0
+            ? new Dictionary<Guid, DNTU.SkillBridge.Domain.Workspaces.WorkspaceLink>()
+            : (await dbContext.WorkspaceLinks.AsNoTracking()
+                .Where(l => projectIds.Contains(l.ProjectId) && l.Status == "ACTIVE")
+                .ToListAsync(cancellationToken))
+                .ToDictionary(l => l.ProjectId);
+
         return rows.Select(a =>
         {
             projects.TryGetValue(a.ProjectId, out var proj);
             lecturers.TryGetValue(a.LecturerId, out var lec);
+            workspaceLinks.TryGetValue(a.ProjectId, out var link);
             (string Name, string? AvatarUrl) teamInfo = default;
             var hasTeam = a.TeamId.HasValue && teams.TryGetValue(a.TeamId.Value, out teamInfo);
             var inviterName = a.InvitedByUserId.HasValue ? inviters.GetValueOrDefault(a.InvitedByUserId.Value) : null;
@@ -531,7 +539,10 @@ public sealed class LecturerRepository(AppDbContext dbContext) : ILecturerReposi
                 lec?.AvatarUrl,
                 proj?.CompanyLogoUrl,
                 Project.ParseIllustrationUrls(proj?.IllustrationUrlsJson),
-                lec?.UserId);
+                lec?.UserId,
+                link?.TwWorkspaceSlug,
+                link?.TwProjectId,
+                link?.Status);
         }).ToList();
     }
 }

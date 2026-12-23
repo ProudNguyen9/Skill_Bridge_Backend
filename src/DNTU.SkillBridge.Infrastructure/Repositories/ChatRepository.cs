@@ -576,6 +576,10 @@ public sealed class ChatRepository(AppDbContext dbContext) : IChatRepository
             .Select(l => (Guid?)l.Id)
             .FirstOrDefaultAsync(cancellationToken);
 
+    public Task<bool> HasBlockedAsync(Guid viewerId, Guid otherId, CancellationToken cancellationToken) =>
+        dbContext.UserBlocks.AsNoTracking()
+            .AnyAsync(b => b.BlockerUserId == viewerId && b.BlockedUserId == otherId, cancellationToken);
+
     public Task<bool> IsBlockedBetweenAsync(Guid userA, Guid userB, CancellationToken cancellationToken) =>
         dbContext.UserBlocks.AsNoTracking()
             .AnyAsync(b => (b.BlockerUserId == userA && b.BlockedUserId == userB) || (b.BlockerUserId == userB && b.BlockedUserId == userA), cancellationToken);

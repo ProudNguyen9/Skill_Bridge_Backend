@@ -29,6 +29,22 @@ public static class AiAgentSafetyRules
         "/admin/settings",
     ];
 
+    private static readonly string[] TeamWorkspaceForbiddenUiPrefixes =
+    [
+        "/login",
+        "/register",
+        "/forgot-password",
+        "/reset-password",
+        "/verify-email",
+        "/magic",
+        "/admin",
+        "/profile",
+        "/account",
+        "/auth",
+        "/payments",
+        "/sepay",
+    ];
+
     private static readonly string[] ForbiddenApiPrefixes =
     [
         "/api/v1/payments",
@@ -42,7 +58,16 @@ public static class AiAgentSafetyRules
         "/api/v1/account",
     ];
 
-    public static bool IsForbiddenUiRoute(string? rawRoute)
+    private static readonly string[] TeamWorkspaceForbiddenApiPrefixes =
+    [
+        "/api/v1/auth",
+        "/api/v1/admin",
+        "/api/v1/tokens",
+        "/api/v1/webhooks",
+        "/internal",
+    ];
+
+    public static bool IsForbiddenUiRoute(string? rawRoute, string? clientApp = null)
     {
         if (string.IsNullOrWhiteSpace(rawRoute))
         {
@@ -65,12 +90,22 @@ public static class AiAgentSafetyRules
             pathOnly = "/";
         }
 
+        if (string.Equals(clientApp, "teamworkspace", StringComparison.OrdinalIgnoreCase))
+        {
+            if (TeamWorkspaceForbiddenUiPrefixes.Any(prefix => MatchesPrefix(pathOnly, prefix)))
+                return true;
+            var segments = pathOnly.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length >= 2 && string.Equals(segments[1], "settings", StringComparison.OrdinalIgnoreCase))
+                return true;
+            return false;
+        }
+
         return ForbiddenUiPrefixes.Any(prefix => MatchesPrefix(pathOnly, prefix))
             || pathOnly.EndsWith("/commitment", StringComparison.OrdinalIgnoreCase)
             || pathOnly.Contains("/commitment/", StringComparison.OrdinalIgnoreCase);
     }
 
-    public static bool IsForbiddenApiRequest(string? method, string? rawPath)
+    public static bool IsForbiddenApiRequest(string? method, string? rawPath, string? clientApp = null)
     {
         if (string.IsNullOrWhiteSpace(rawPath))
         {
@@ -81,6 +116,17 @@ public static class AiAgentSafetyRules
         if (string.IsNullOrEmpty(pathOnly))
         {
             pathOnly = "/";
+        }
+
+        if (string.Equals(clientApp, "teamworkspace", StringComparison.OrdinalIgnoreCase))
+        {
+            if (TeamWorkspaceForbiddenApiPrefixes.Any(prefix => MatchesPrefix(pathOnly, prefix))
+                || ForbiddenApiPrefixes.Any(prefix => MatchesPrefix(pathOnly, prefix)))
+                return true;
+            if (pathOnly.Contains("/api-tokens", StringComparison.OrdinalIgnoreCase)
+                || pathOnly.Contains("/webhooks", StringComparison.OrdinalIgnoreCase))
+                return true;
+            return false;
         }
 
         if (ForbiddenApiPrefixes.Any(prefix => MatchesPrefix(pathOnly, prefix))
@@ -109,7 +155,8 @@ public static class AiAgentSafetyRules
 
     public static (bool IsValid, string? NormalizedPath, string? ErrorMessage) ValidateUiNavigateRoute(
         string? rawPath,
-        ICurrentUser currentUser)
+        ICurrentUser currentUser,
+        string? clientApp = null)
     {
         if (!currentUser.IsAuthenticated || !currentUser.UserId.HasValue)
         {
@@ -137,9 +184,14 @@ public static class AiAgentSafetyRules
             pathOnly = pathOnly.TrimEnd('/');
         }
 
-        if (IsForbiddenUiRoute(pathOnly))
+        if (IsForbiddenUiRoute(pathOnly, clientApp))
         {
             return (false, null, $"Đường dẫn '{pathOnly}' thuộc vùng cấm; thao tác này AI không được phép làm, người dùng cần tự thực hiện.");
+        }
+
+        if (string.Equals(clientApp, "teamworkspace", StringComparison.OrdinalIgnoreCase))
+        {
+            return (true, trimmed, null);
         }
 
         var isAdmin = currentUser.Roles.Contains(RoleNames.Admin) || currentUser.Roles.Contains(RoleNames.SuperAdmin);

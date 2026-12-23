@@ -433,7 +433,11 @@ public sealed class MultiProviderLlmGateway(
         }
 
         var envFallback = ResolveEnvFallbackKey(provider);
-        if (!string.IsNullOrWhiteSpace(envFallback))
+        var hasExplicitOllamaConfig = provider == AiProviderKind.OLLAMA_CUSTOM
+            && (!string.IsNullOrWhiteSpace(configuration["Ai:Keys:Ollama"])
+                || !string.IsNullOrWhiteSpace(configuration["Ai:BaseUrls:Ollama"]));
+        var allowImplicitOllama = provider == AiProviderKind.OLLAMA_CUSTOM && hasExplicitOllamaConfig;
+        if (!string.IsNullOrWhiteSpace(envFallback) && (provider != AiProviderKind.OLLAMA_CUSTOM || allowImplicitOllama))
         {
             candidates.Add(new KeyCandidate(null, envFallback, ResolveEnvFallbackBaseUrl(provider)));
         }
