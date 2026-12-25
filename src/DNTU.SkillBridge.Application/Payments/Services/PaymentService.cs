@@ -47,6 +47,45 @@ public sealed class PaymentService(
             Status = query.Status?.Trim().ToUpperInvariant()
         }, cancellationToken);
 
+    public async Task<PagedResponse<CompanyFundingOrderItemResponse>?> ListFundingOrdersForCompanyAsync(
+        Guid companyUserId, CompanyPaymentListQuery query, CancellationToken cancellationToken)
+    {
+        var companyId = await paymentRepository.FindCompanyIdByUserAsync(companyUserId, cancellationToken);
+        if (!companyId.HasValue) return null;
+
+        return await paymentRepository.ListFundingOrdersForCompanyAsync(companyId.Value, new CompanyPaymentListQuery
+        {
+            Page = query.Page,
+            PageSize = query.PageSize,
+            ProjectId = query.ProjectId,
+            Status = query.Status?.Trim().ToUpperInvariant()
+        }, cancellationToken);
+    }
+
+    public async Task<PagedResponse<CompanyDisbursementItemResponse>?> ListDisbursementsForCompanyAsync(
+        Guid companyUserId, CompanyPaymentListQuery query, CancellationToken cancellationToken)
+    {
+        var companyId = await paymentRepository.FindCompanyIdByUserAsync(companyUserId, cancellationToken);
+        if (!companyId.HasValue) return null;
+
+        return await paymentRepository.ListDisbursementsForCompanyAsync(companyId.Value, new CompanyPaymentListQuery
+        {
+            Page = query.Page,
+            PageSize = query.PageSize,
+            ProjectId = query.ProjectId,
+            Status = query.Status?.Trim().ToUpperInvariant()
+        }, cancellationToken);
+    }
+
+    public async Task<CompanyProjectFundingResponse?> GetProjectFundingForCompanyAsync(
+        Guid companyUserId, Guid projectId, CancellationToken cancellationToken)
+    {
+        var companyId = await paymentRepository.FindCompanyIdByUserAsync(companyUserId, cancellationToken);
+        if (!companyId.HasValue) return null;
+
+        return await paymentRepository.FindProjectFundingForCompanyAsync(companyId.Value, projectId, cancellationToken);
+    }
+
     public async Task<bool> StartDisbursementProcessingAsync(Guid disbursementId, CancellationToken cancellationToken)
     {
         var disbursement = await paymentRepository.FindDisbursementAsync(disbursementId, cancellationToken);

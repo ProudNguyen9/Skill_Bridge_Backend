@@ -3,6 +3,7 @@ using DNTU.SkillBridge.Application.Common;
 using DNTU.SkillBridge.Application.Payments;
 using DNTU.SkillBridge.Application.Common.Security;
 using DNTU.SkillBridge.Domain.Identity;
+using DNTU.SkillBridge.Domain.Payments;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -29,6 +30,51 @@ public sealed class PaymentsController(IPaymentService paymentService, ICurrentU
         return order is null
             ? BadRequest()
             : Created(string.Empty, new ApiResponse<FundingOrderResponse>(new FundingOrderResponse(order.Id, order.ProjectId, order.InvoiceCode, order.Amount, order.Currency, order.Status.ToString(), order.ExpiresAt)));
+    }
+
+    [HttpGet("company/funding-orders")]
+    public async Task<ActionResult<PagedResponse<CompanyFundingOrderItemResponse>>> ListCompanyFundingOrders(
+        [FromQuery] CompanyPaymentListQuery query, CancellationToken cancellationToken)
+    {
+        if (!currentUser.Roles.Contains(RoleNames.Company)) return Forbid();
+        if (query.Page < 1)
+            ModelState.AddModelError(nameof(query.Page), "Page must be at least 1.");
+        if (query.PageSize is < 1 or > PageQuery.MaximumPageSize)
+            ModelState.AddModelError(nameof(query.PageSize), $"PageSize must be between 1 and {PageQuery.MaximumPageSize}.");
+        if (Request.Query.ContainsKey(nameof(query.Status)) && query.Status?.Trim() is { Length: > 0 } &&
+            !Enum.GetNames<FundingOrderStatus>().Contains(query.Status.Trim(), StringComparer.OrdinalIgnoreCase))
+            ModelState.AddModelError(nameof(query.Status), "Status must be a valid funding order status.");
+        if (!ModelState.IsValid) return ValidationProblem(ModelState);
+
+        var result = await paymentService.ListFundingOrdersForCompanyAsync(currentUser.UserId!.Value, query, cancellationToken);
+        return result is null ? Forbid() : Ok(result);
+    }
+
+    [HttpGet("company/disbursements")]
+    public async Task<ActionResult<PagedResponse<CompanyDisbursementItemResponse>>> ListCompanyDisbursements(
+        [FromQuery] CompanyPaymentListQuery query, CancellationToken cancellationToken)
+    {
+        if (!currentUser.Roles.Contains(RoleNames.Company)) return Forbid();
+        if (query.Page < 1)
+            ModelState.AddModelError(nameof(query.Page), "Page must be at least 1.");
+        if (query.PageSize is < 1 or > PageQuery.MaximumPageSize)
+            ModelState.AddModelError(nameof(query.PageSize), $"PageSize must be between 1 and {PageQuery.MaximumPageSize}.");
+        if (Request.Query.ContainsKey(nameof(query.Status)) && query.Status?.Trim() is { Length: > 0 } &&
+            !Enum.GetNames<DisbursementStatus>().Contains(query.Status.Trim(), StringComparer.OrdinalIgnoreCase))
+            ModelState.AddModelError(nameof(query.Status), "Status must be a valid disbursement status.");
+        if (!ModelState.IsValid) return ValidationProblem(ModelState);
+
+        var result = await paymentService.ListDisbursementsForCompanyAsync(currentUser.UserId!.Value, query, cancellationToken);
+        return result is null ? Forbid() : Ok(result);
+    }
+
+    [HttpGet("company/projects/{projectId:guid}/funding")]
+    public async Task<ActionResult<ApiResponse<CompanyProjectFundingResponse>>> GetCompanyProjectFunding(
+        Guid projectId, CancellationToken cancellationToken)
+    {
+        if (!currentUser.Roles.Contains(RoleNames.Company)) return Forbid();
+        var funding = await paymentService.GetProjectFundingForCompanyAsync(currentUser.UserId!.Value, projectId, cancellationToken);
+        return funding is null ? Forbid() : Ok(new ApiResponse<CompanyProjectFundingResponse>(funding));
     }
 
     [HttpPost("admin/disbursements/{disbursementId:guid}/start-processing")]

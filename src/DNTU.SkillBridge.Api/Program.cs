@@ -282,6 +282,7 @@ builder.Services.AddHttpClient<DNTU.SkillBridge.Application.SePay.ISePayApiClien
     client.Timeout = TimeSpan.FromSeconds(12);
 });
 builder.Services.AddScoped<DNTU.SkillBridge.Application.Payments.IPaymentService, DNTU.SkillBridge.Application.Payments.PaymentService>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.Showcase.Services.IShowcaseService, DNTU.SkillBridge.Application.Showcase.Services.ShowcaseService>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.SePay.ISePayService, DNTU.SkillBridge.Application.SePay.SePayService>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.Administration.IAdminGovernanceService, DNTU.SkillBridge.Application.Administration.AdminGovernanceService>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.Administration.IAdminVerificationService, DNTU.SkillBridge.Application.Administration.AdminVerificationService>();
@@ -577,6 +578,7 @@ using (var scope = app.Services.CreateScope())
     }
     await CatalogSeed.SeedAsync(dbContext, CancellationToken.None);
     await AiAssistantSeed.SeedAsync(dbContext, CancellationToken.None);
+    await ShowcaseSeed.SeedAsync(dbContext, CancellationToken.None);
 }
 
 if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Test") && !builder.Configuration.GetValue<bool>("Email:Enabled"))

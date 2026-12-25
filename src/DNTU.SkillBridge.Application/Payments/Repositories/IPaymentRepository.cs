@@ -19,6 +19,12 @@ public interface IPaymentRepository
 
     Task<PagedResponse<AdminDisbursementListItemResponse>> ListDisbursementsAdminAsync(AdminDisbursementListQuery query, CancellationToken cancellationToken);
 
+    Task<PagedResponse<CompanyFundingOrderItemResponse>> ListFundingOrdersForCompanyAsync(Guid companyId, CompanyPaymentListQuery query, CancellationToken cancellationToken);
+
+    Task<PagedResponse<CompanyDisbursementItemResponse>> ListDisbursementsForCompanyAsync(Guid companyId, CompanyPaymentListQuery query, CancellationToken cancellationToken);
+
+    Task<CompanyProjectFundingResponse?> FindProjectFundingForCompanyAsync(Guid companyId, Guid projectId, CancellationToken cancellationToken);
+
     Task<(Guid StudentUserId, string ProjectTitle)?> GetDisbursementNotificationScopeAsync(
         Guid disbursementId, CancellationToken cancellationToken) => Task.FromResult<(Guid, string)?>(null);
 }

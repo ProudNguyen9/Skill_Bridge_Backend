@@ -19,6 +19,7 @@ using DNTU.SkillBridge.Domain.Submissions;
 using DNTU.SkillBridge.Domain.Portfolio;
 using DNTU.SkillBridge.Domain.Payments;
 using DNTU.SkillBridge.Domain.News;
+using DNTU.SkillBridge.Domain.Showcase;
 using DNTU.SkillBridge.Domain.Social;
 using DNTU.SkillBridge.Domain.Teams;
 using DNTU.SkillBridge.Domain.Workspaces;
@@ -91,6 +92,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<SubmissionStatusHistory> SubmissionStatusHistories => Set<SubmissionStatusHistory>();
     public DbSet<ProjectRiskSnapshot> ProjectRiskSnapshots => Set<ProjectRiskSnapshot>();
     public DbSet<ProjectRiskHistory> ProjectRiskHistory => Set<ProjectRiskHistory>();
+    public DbSet<StudentProduct> StudentProducts => Set<StudentProduct>();
     public DbSet<TechnicalSubmissionReview> TechnicalSubmissionReviews => Set<TechnicalSubmissionReview>();
     public DbSet<BusinessSubmissionReview> BusinessSubmissionReviews => Set<BusinessSubmissionReview>();
     public DbSet<Course> Courses => Set<Course>();
