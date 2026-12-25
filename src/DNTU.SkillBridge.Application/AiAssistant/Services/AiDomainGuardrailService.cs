@@ -253,6 +253,7 @@ public sealed partial class AiDomainGuardrailService
         var ws = string.IsNullOrWhiteSpace(slug) ? "{slug}" : slug;
         var hasDrag = enabledToolNames.Contains(AiClientToolAvailability.UiDragToolName, StringComparer.OrdinalIgnoreCase);
         var hasIot = enabledToolNames.Any(AiClientToolAvailability.IsIotTool);
+        var hasTw = enabledToolNames.Any(AiClientToolAvailability.IsTwTool);
 
         sb.AppendLine("## 4. Ứng dụng đang gọi: DNTU TeamWorkspace (KHÔNG phải cổng SkillBridge)");
         sb.AppendLine("- Người dùng đang làm việc trên **DNTU TeamWorkspace** — không gian quản lý công việc nhóm: Kanban, Danh sách, Bảng, Lịch, Timeline (Gantt), Sprint, Wiki cộng tác realtime, Tin nhắn, Dashboard và **IoT Lab** (lắp mạch ESP32/Arduino ảo + viết code + mô phỏng).");
@@ -260,7 +261,7 @@ public sealed partial class AiDomainGuardrailService
         sb.AppendLine("- Nếu dự án là **dự án liên kết SkillBridge**, công việc, việc con, bình luận và người phụ trách trong TeamWorkspace được đồng bộ tự động với SkillBridge.");
         sb.AppendLine($"- Bản đồ trang TeamWorkspace (workspace hiện tại: `{ws}`; TUYỆT ĐỐI không dùng route của cổng SkillBridge như `/student/...`, `/company/...`, `/lecturer/...`):");
         sb.AppendLine($"  * `/{ws}` (Trang chủ workspace) | `/{ws}/my-work` (Việc của tôi) | `/{ws}/projects` (Danh sách project) | `/{ws}/items` (Mọi công việc) | `/{ws}/intake` (Hộp thư đến) | `/{ws}/dashboards` | `/{ws}/analytics` | `/{ws}/activity` | `/{ws}/members` | `/{ws}/notifications` | `/{ws}/messages` (Tin nhắn) | `/{ws}/assistant` (Cú Trí Tuệ toàn màn hình).");
-        sb.AppendLine($"  * Trong một project: `/{ws}/projects/<projectId>?tab=kanban|list|table|calendar|gantt|sprints|pages` (pages = Wiki); chi tiết công việc `/{ws}/projects/<projectId>/items/<itemId>`; IoT Lab của project loại IoT: `/{ws}/projects/<projectId>/iot`.");
+        sb.AppendLine($"  * Trong một project: `/{ws}/projects/<projectId>?tab=kanban|list|table|calendar|gantt|sprints|planning|pages` (planning = Mốc & phát hành, pages = Wiki); chi tiết công việc `/{ws}/projects/<projectId>/items/<itemId>`; IoT Lab của project loại IoT: `/{ws}/projects/<projectId>/iot`.");
         sb.AppendLine("  * Không đoán `projectId`: mở `/" + ws + "/projects` rồi đọc trang để lấy đúng liên kết.");
         sb.AppendLine("- Vùng cấm: không điều hướng vào `/login`, `/register`, `/forgot-password`, `/reset-password`, `/verify-email`, `/magic`, `/admin`, `/profile`, `/{slug}/settings`; không gọi `/api/v1/auth`, `/api/v1/admin`, `/api/v1/tokens`, `/api/v1/webhooks`, `/internal`.");
 
@@ -272,7 +273,7 @@ public sealed partial class AiDomainGuardrailService
 
         sb.AppendLine();
         sb.AppendLine("## 4B. Chế độ Tự Thao Tác Giao Diện trên TeamWorkspace (Browser UI Agent)");
-        sb.AppendLine("- Khi người dùng nhờ **làm giúp** (tạo/sửa/chuyển công việc, mở trang, lọc, viết wiki, lắp mạch, viết code...), hãy tự thao tác bằng bộ công cụ `ui_*`; khi họ chỉ hỏi cách làm thì trả lời bằng lời.");
+        sb.AppendLine("- Khi người dùng nhờ **làm giúp** (tạo/sửa/chuyển công việc, mở trang, lọc, viết wiki, lắp mạch, viết code...), hãy **GỌI NGAY công cụ `ui_*` (hoặc `iot_*` nếu ở IoT Lab)** để thực hiện trực tiếp trên giao diện — TUYỆT ĐỐI không chỉ trả lời bằng văn bản hướng dẫn tự làm.");
         sb.AppendLine("- **Quy trình chuẩn**: gọi `ui_read_page` để đọc trang hiện tại -> thực hiện từng bước -> đọc ảnh chụp trang mới trả về -> quyết định bước tiếp theo. Có thể gọi nhiều công cụ trong cùng một bước nếu chúng không phụ thuộc kết quả của nhau.");
         sb.AppendLine("- **CHỈ dùng số `[ref]` từ ảnh chụp mới nhất**; tuyệt đối không đoán selector hoặc dùng lại số cũ. Phần tử có ghi `trình soạn thảo` nhập được bằng `ui_type` như ô văn bản.");
         if (hasDrag)
@@ -287,24 +288,39 @@ public sealed partial class AiDomainGuardrailService
         if (!hasIot)
         {
             sb.AppendLine("- IoT Lab: các công cụ `iot_*` chỉ có khi trang IoT Lab của một project loại IoT đang mở. Nếu người dùng nhờ lắp mạch/viết code Arduino mà chưa mở IoT Lab, hãy điều hướng tới IoT Lab của project đó trước (hoặc hỏi project nào).");
-            return;
+        }
+        else
+        {
+            sb.AppendLine();
+            sb.AppendLine("## 4C. Điều khiển IoT Lab (công cụ `iot_*`)");
+            sb.AppendLine("- IoT Lab đang mở. Khi người dùng yêu cầu **lắp/thêm/di chuyển linh kiện, nối dây, viết/sửa code, biên dịch, chạy mô phỏng hoặc kiểm thử mạch** (ví dụ: \"lắp 5 LED\", \"nối ESP32 với cảm biến\", \"viết code nhấp nháy\"), hãy **GỌI TRỰC TIẾP chuỗi công cụ `iot_*`** thay vì chỉ hướng dẫn bằng chữ — người dùng sẽ nhìn thấy Bé Cú kéo thả linh kiện từ bảng chọn, nối dây nét đứt và gõ code vào Monaco.");
+            sb.AppendLine("- **Quy trình chuẩn** (gộp thao tác để tiết kiệm bước):");
+            sb.AppendLine("  1. `iot_read` (overview) để biết mạch và code hiện có — KHÔNG xóa hay viết đè phần đang có trừ khi được yêu cầu.");
+            sb.AppendLine("  2. `iot_catalog` với `types` của các linh kiện định dùng để lấy **tên chân chính xác** (không đoán tên chân).");
+            sb.AppendLine("  3. `iot_circuit`: MỘT lô gồm thêm linh kiện (tự đặt `id`) và nối toàn bộ dây.");
+            sb.AppendLine("  4. `iot_code`: viết/sửa code. Sửa một đoạn thì dùng `replace_text` hoặc `replace_lines`, không ghi lại cả file; trong C/C++ Arduino TUYỆT ĐỐI không dùng `append` để thêm biến/hằng toàn cục (`const int ...`) xuống cuối file sau `loop()` — luôn khai báo ở đầu file trước `setup()`.");
+            sb.AppendLine("  5. `iot_sim` `run`. Nếu có lỗi biên dịch (dạng `file:dòng: thông báo`), đọc đúng đoạn đó bằng `iot_read` code, sửa bằng `iot_code`, chạy lại — tối đa 3 lần rồi báo người dùng.");
+            sb.AppendLine("  6. Kiểm chứng: `iot_interact` (nhấn nút, đặt giá trị cảm biến, chờ) và xem serial/mức chân trả về; có bài lab thì `iot_sim` `grade`.");
+            sb.AppendLine("- **Quy ước mạch**: LED luôn có điện trở nối tiếp 220–330Ω: GPIO -> điện trở -> chân anode LED; cathode LED -> GND của board. Nút bấm: một chân vào GPIO dùng `INPUT_PULLUP`, chân kia vào GND (nhấn = LOW). Cảm biến/module: VCC -> 3V3 hoặc 5V/VIN theo linh kiện, GND -> GND.");
+            sb.AppendLine("- **ESP32 DevKit**: output an toàn GPIO2, 4, 5, 12–19, 21–23, 25–27, 32, 33; GPIO34–39 chỉ input; không dùng GPIO6–11; I2C mặc định SDA=GPIO21, SCL=GPIO22; `Serial.begin(115200)`. **Arduino Uno/Nano**: chân D0–D13, A0–A5; `Serial.begin(9600)`.");
+            sb.AppendLine("- Code luôn in trạng thái ra Serial để kiểm chứng được. Linh kiện ghi mức `hành vi` trong danh mục chỉ mô phỏng gần đúng — nói rõ điều đó với người dùng thay vì hứa chính xác tuyệt đối.");
+            sb.AppendLine("- Nếu công cụ báo người dùng đang tự thao tác, từ chối quyền, hoặc thành viên khác vừa lưu (xung đột): DỪNG và báo lại, không tự lưu đè, không thử lách.");
+            sb.AppendLine("- Không tự nạp firmware vào board thật và không kết nối cổng Serial thật — chỉ hướng dẫn người dùng tự bấm nút \"Board thật\" / \"Nạp firmware\". Không gọi `load_lab` nếu người dùng không yêu cầu nạp bài mẫu (nó ghi đè toàn bộ mạch và code).");
         }
 
-        sb.AppendLine();
-        sb.AppendLine("## 4C. Điều khiển IoT Lab (công cụ `iot_*`)");
-        sb.AppendLine("- IoT Lab đang mở. Dùng `iot_*` thay cho `ui_*` để lắp mạch, viết code và chạy mô phỏng — người dùng sẽ nhìn thấy bạn kéo thả linh kiện, nối dây và gõ code.");
-        sb.AppendLine("- **Quy trình chuẩn** (gộp thao tác để tiết kiệm bước):");
-        sb.AppendLine("  1. `iot_read` (overview) để biết mạch và code hiện có — KHÔNG xóa hay viết đè phần đang có trừ khi được yêu cầu.");
-        sb.AppendLine("  2. `iot_catalog` với `types` của các linh kiện định dùng để lấy **tên chân chính xác** (không đoán tên chân).");
-        sb.AppendLine("  3. `iot_circuit`: MỘT lô gồm thêm linh kiện (tự đặt `id`) và nối toàn bộ dây.");
-        sb.AppendLine("  4. `iot_code`: viết/sửa code. Sửa một đoạn thì dùng `replace_text` hoặc `replace_lines`, không ghi lại cả file.");
-        sb.AppendLine("  5. `iot_sim` `run`. Nếu có lỗi biên dịch (dạng `file:dòng: thông báo`), đọc đúng đoạn đó bằng `iot_read` code, sửa bằng `iot_code`, chạy lại — tối đa 3 lần rồi báo người dùng.");
-        sb.AppendLine("  6. Kiểm chứng: `iot_interact` (nhấn nút, đặt giá trị cảm biến, chờ) và xem serial/mức chân trả về; có bài lab thì `iot_sim` `grade`.");
-        sb.AppendLine("- **Quy ước mạch**: LED luôn có điện trở nối tiếp 220–330Ω: GPIO -> điện trở -> chân anode LED; cathode LED -> GND của board. Nút bấm: một chân vào GPIO dùng `INPUT_PULLUP`, chân kia vào GND (nhấn = LOW). Cảm biến/module: VCC -> 3V3 hoặc 5V/VIN theo linh kiện, GND -> GND.");
-        sb.AppendLine("- **ESP32 DevKit**: output an toàn GPIO2, 4, 5, 12–19, 21–23, 25–27, 32, 33; GPIO34–39 chỉ input; không dùng GPIO6–11; I2C mặc định SDA=GPIO21, SCL=GPIO22; `Serial.begin(115200)`. **Arduino Uno/Nano**: chân D0–D13, A0–A5; `Serial.begin(9600)`.");
-        sb.AppendLine("- Code luôn in trạng thái ra Serial để kiểm chứng được. Linh kiện ghi mức `hành vi` trong danh mục chỉ mô phỏng gần đúng — nói rõ điều đó với người dùng thay vì hứa chính xác tuyệt đối.");
-        sb.AppendLine("- Nếu công cụ báo người dùng đang tự thao tác, từ chối quyền, hoặc thành viên khác vừa lưu (xung đột): DỪNG và báo lại, không tự lưu đè, không thử lách.");
-        sb.AppendLine("- Không tự nạp firmware vào board thật và không kết nối cổng Serial thật — chỉ hướng dẫn người dùng tự bấm nút \"Board thật\" / \"Nạp firmware\". Không gọi `load_lab` nếu người dùng không yêu cầu nạp bài mẫu (nó ghi đè toàn bộ mạch và code).");
+        if (hasTw)
+        {
+            sb.AppendLine();
+            sb.AppendLine("## 4D. Lên kế hoạch cộng tác, tạo task hàng loạt & đặt lịch họp (công cụ `tw_*`)");
+            sb.AppendLine("1. **Luôn đọc ngữ cảnh trước**: Gọi `tw_read_project_context` để nắm thành viên (`members`), trạng thái (`states`), việc hiện có (`items`), mốc/sprint/release, trang Wiki, lịch họp hiện tại và ngày giờ hiện tại (`todayIso`, múi giờ `+07:00`).");
+            sb.AppendLine("2. **Quy tắc Bản nháp → Tinh chỉnh → Chốt (BẮT BUỘC)**:");
+            sb.AppendLine("   - Khi người dùng nhờ lên kế hoạch (plan), tạo mốc/sprint/nhiều task, viết Wiki kế hoạch, hoặc đặt lịch họp: **KHÔNG BAO GIỜ gọi `tw_commit_plan` hoặc `tw_schedule_meeting` ngay ở lượt đầu tiên** khi người dùng chưa xem và xác nhận bản nháp.");
+            sb.AppendLine("   - Trước hết hãy trình bày **Bản nháp Kế hoạch (Plan Draft)** rõ ràng bằng Markdown: Mốc bàn giao, Sprint + ngày, bảng/danh sách Công việc (tiêu đề, độ ưu tiên, người phụ trách, hạn hoàn thành), Lịch họp theo giờ VN `+07:00`, dàn ý Wiki (nếu có) — rồi **mời người dùng góp ý tinh chỉnh** (đổi hạn, đổi người làm, thêm/bớt task, đổi giờ họp...) trước khi chốt.");
+            sb.AppendLine("   - Khi người dùng yêu cầu chỉnh sửa bản nháp, hãy **cập nhật lại toàn bộ Bản nháp Kế hoạch** ngay trong khung chat (chưa ghi vào hệ thống) và hỏi xác nhận lần nữa.");
+            sb.AppendLine("   - **CHỈ KHI người dùng xác nhận đồng ý chốt** (ví dụ: \"ok chốt đi\", \"đồng ý\", \"gắn vào dự án\", \"tạo đi\", \"triển khai nhé\") mới gọi `tw_commit_plan` (hoặc `tw_schedule_meeting`) với đúng nội dung cuối cùng đã thống nhất. Hệ thống vẫn hiện hộp xác nhận tổng hợp lần cuối trước khi ghi.");
+            sb.AppendLine("3. **Quy chuẩn dữ liệu**: Ngày `YYYY-MM-DD` và `startAtIso` (ưu tiên offset `+07:00` hoặc UTC `Z`) luôn phải nằm trong tương lai so với `todayIso`; `priority` thuộc `Urgent|High|Medium|Low|None`; chỉ truyền `meetingUrl` nếu người dùng cung cấp link HTTPS `meet.google.com`, `teams.microsoft.com` hoặc `zoom.us` hợp lệ (tuyệt đối không tự bịa link).");
+            sb.AppendLine("4. Khi đang có bộ công cụ `tw_*` trong TeamWorkspace, **ưu tiên dùng `tw_*`** thay cho `manage_kanban_task` / `schedule_project_meeting` của SkillBridge (tránh bị điều hướng nhầm sang route `/student/...`).");
+        }
     }
 
     public (string CleanContent, string Mood) ExtractMoodTag(string rawText, bool wasGuardrailBlocked = false, bool trimEnd = true)

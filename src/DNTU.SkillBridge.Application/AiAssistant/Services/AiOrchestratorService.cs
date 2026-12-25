@@ -652,13 +652,14 @@ public sealed class AiOrchestratorService(
         var clientApp = string.Equals(run.ClientApp, "teamworkspace", StringComparison.OrdinalIgnoreCase) ? "teamworkspace" : "skillbridge";
         var allowAgentUi = config.EnableAgentUiControl;
         var turns = DeserializeTurns(run.TurnsJson);
-        // Lượt chạy đã dùng iot_* thì giữ nguyên định nghĩa các công cụ đó dù người dùng vừa rời IoT Lab,
+        // Lượt chạy đã dùng iot_* hoặc tw_* thì giữ nguyên định nghĩa các công cụ đó dù người dùng vừa rời màn hình đó,
         // để lịch sử tool-call gửi lên nhà cung cấp LLM luôn khớp với danh sách công cụ.
         var iotAlreadyUsed = turns.Any(t => AiClientToolAvailability.IsIotTool(t.ToolName));
+        var twAlreadyUsed = turns.Any(t => AiClientToolAvailability.IsTwTool(t.ToolName));
         var authorizedTools = _tools
             .Where(t => t.IsAuthorized(currentUser)
                 && (!t.IsClientExecuted || allowAgentUi)
-                && AiClientToolAvailability.IsAvailable(t, clientApp, clientSurfaces, iotAlreadyUsed))
+                && AiClientToolAvailability.IsAvailable(t, clientApp, clientSurfaces, iotAlreadyUsed, twAlreadyUsed))
             .ToList();
         var toolDefinitions = authorizedTools.Select(t => new LlmToolDefinition(t.Name, t.Description, t.ParameterSchema)).ToList();
         var systemInstruction = guardrailService.BuildSystemInstruction(

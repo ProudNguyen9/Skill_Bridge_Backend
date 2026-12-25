@@ -341,6 +341,9 @@ builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiToo
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.IotCodeTool>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.IotSimTool>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.IotInteractTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.TwReadProjectContextTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.TwCommitPlanTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.TwScheduleMeetingTool>();
 builder.Services.AddHttpClient("ExpoPush", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(5);

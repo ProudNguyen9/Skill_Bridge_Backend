@@ -11,6 +11,8 @@ public static class AiClientToolAvailability
     public const string TeamWorkspaceApp = "teamworkspace";
     public const string IotLabSurface = "iot-lab";
     public const string IotToolPrefix = "iot_";
+    public const string TwWorkspaceSurface = "tw-workspace";
+    public const string TwToolPrefix = "tw_";
     public const string UiDragToolName = "ui_drag";
 
     private static readonly string[] TeamWorkspaceHiddenTools = ["navigate_and_spotlight_ui", "prefill_ui_form"];
@@ -21,10 +23,13 @@ public static class AiClientToolAvailability
     public static bool IsIotTool(string? toolName) =>
         !string.IsNullOrEmpty(toolName) && toolName.StartsWith(IotToolPrefix, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Công cụ thực thi ở trình duyệt (ui_* hoặc iot_*) — dùng cho nén lịch sử và nhãn trạng thái.</summary>
+    public static bool IsTwTool(string? toolName) =>
+        !string.IsNullOrEmpty(toolName) && toolName.StartsWith(TwToolPrefix, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Công cụ thực thi ở trình duyệt (ui_*, iot_* hoặc tw_*) — dùng cho nén lịch sử và nhãn trạng thái.</summary>
     public static bool IsBrowserTool(string? toolName) =>
         !string.IsNullOrEmpty(toolName)
-        && (toolName.StartsWith("ui_", StringComparison.OrdinalIgnoreCase) || IsIotTool(toolName));
+        && (toolName.StartsWith("ui_", StringComparison.OrdinalIgnoreCase) || IsIotTool(toolName) || IsTwTool(toolName));
 
     public static IReadOnlyCollection<string> NormalizeSurfaces(IEnumerable<string>? surfaces) =>
         surfaces is null
@@ -40,11 +45,19 @@ public static class AiClientToolAvailability
     public static bool HasIotSurface(IEnumerable<string>? surfaces) =>
         surfaces?.Any(s => string.Equals(s?.Trim(), IotLabSurface, StringComparison.OrdinalIgnoreCase)) == true;
 
-    // iotAlreadyUsedInRun: Lượt chạy đã từng gọi iot_* — giữ nguyên định nghĩa để lịch sử tool-call hợp lệ với nhà cung cấp LLM.
-    public static bool IsAvailable(IAiTool tool, string? clientApp, IEnumerable<string>? surfaces, bool iotAlreadyUsedInRun = false)
+    public static bool HasTwSurface(IEnumerable<string>? surfaces) =>
+        surfaces?.Any(s => string.Equals(s?.Trim(), TwWorkspaceSurface, StringComparison.OrdinalIgnoreCase)) == true;
+
+    // iotAlreadyUsedInRun / twAlreadyUsedInRun: Lượt chạy đã từng gọi công cụ bề mặt đó — giữ nguyên định nghĩa để lịch sử tool-call hợp lệ với LLM.
+    public static bool IsAvailable(
+        IAiTool tool,
+        string? clientApp,
+        IEnumerable<string>? surfaces,
+        bool iotAlreadyUsedInRun = false,
+        bool twAlreadyUsedInRun = false)
     {
         var teamWorkspace = IsTeamWorkspace(clientApp);
-        if (teamWorkspace && TeamWorkspaceHiddenTools.Contains(tool.Name, StringComparer.OrdinalIgnoreCase))
+        if (teamWorkspace && TeamWorkspaceHiddenTools.Any(n => string.Equals(n, tool.Name, StringComparison.OrdinalIgnoreCase)))
         {
             return false;
         }
@@ -57,6 +70,11 @@ public static class AiClientToolAvailability
         if (IsIotTool(tool.Name))
         {
             return teamWorkspace && (iotAlreadyUsedInRun || HasIotSurface(surfaces));
+        }
+
+        if (IsTwTool(tool.Name))
+        {
+            return teamWorkspace && (twAlreadyUsedInRun || HasTwSurface(surfaces));
         }
 
         return true;
