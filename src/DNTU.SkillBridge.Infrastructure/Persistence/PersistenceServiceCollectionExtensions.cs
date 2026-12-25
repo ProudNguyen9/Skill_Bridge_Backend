@@ -83,6 +83,7 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<INotificationRepository, NotificationRepository>();
         services.AddScoped<IPaymentRepository, PaymentRepository>();
         services.AddScoped<ISePayRepository, SePayRepository>();
+        services.AddScoped<DNTU.SkillBridge.Application.Showcase.Repositories.IShowcaseRepository, ShowcaseRepository>();
         services.AddScoped<ICommitmentRepository, CommitmentRepository>();
         services.AddScoped<IProjectAccessRepository, ProjectAccessRepository>();
         services.AddScoped<IWorkspaceRepository, WorkspaceRepository>();

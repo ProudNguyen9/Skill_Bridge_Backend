@@ -12,6 +12,12 @@ public interface IPaymentService
 
     Task<PagedResponse<AdminDisbursementListItemResponse>> ListDisbursementsAdminAsync(AdminDisbursementListQuery query, CancellationToken cancellationToken);
 
+    Task<PagedResponse<CompanyFundingOrderItemResponse>?> ListFundingOrdersForCompanyAsync(Guid companyUserId, CompanyPaymentListQuery query, CancellationToken cancellationToken);
+
+    Task<PagedResponse<CompanyDisbursementItemResponse>?> ListDisbursementsForCompanyAsync(Guid companyUserId, CompanyPaymentListQuery query, CancellationToken cancellationToken);
+
+    Task<CompanyProjectFundingResponse?> GetProjectFundingForCompanyAsync(Guid companyUserId, Guid projectId, CancellationToken cancellationToken);
+
     Task<bool> StartDisbursementProcessingAsync(Guid disbursementId, CancellationToken cancellationToken);
 
     Task<bool> MarkDisbursementPaidAsync(Guid disbursementId, string idempotencyKey, string bankReference, CancellationToken cancellationToken);
