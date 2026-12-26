@@ -105,6 +105,39 @@ public sealed class TeamWorkspaceForwarder(
         SendAsync(HttpMethod.Delete, $"/internal/v1/skillbridge/projects/{projectId}/tasks/{taskId}/checklist/{itemId}?actorUserId={actorUserId}&expectedVersion={expectedVersion}", null, ct);
 
     private sealed record TaskIdDto(Guid? TaskId, Guid? Id, Guid? Version);
+    private sealed record IotShareDto(string? ShareToken, bool Has3DModel);
+
+    public async Task<IotShareToggleResult> ToggleIotShareAsync(Guid projectId, bool enable, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(ServiceKey))
+        {
+            logger.LogError("Integration:ServiceKey is missing; cannot toggle IoT share in TeamWorkspace.");
+            return new IotShareToggleResult(false, ErrorMessage: "Không gian làm việc tạm thời không khả dụng.");
+        }
+
+        try
+        {
+            var client = httpClientFactory.CreateClient(HttpClientName);
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{BaseUrl}/internal/v1/skillbridge/projects/{projectId}/iot-share");
+            req.Headers.TryAddWithoutValidation("X-Service-Key", ServiceKey);
+            req.Content = JsonContent.Create(new { enable });
+
+            using var resp = await client.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                logger.LogWarning("TeamWorkspace iot-share failed for {ProjectId} with {Status}", projectId, resp.StatusCode);
+                return new IotShareToggleResult(false, ErrorMessage: "Không thể cập nhật trạng thái chia sẻ IoT Lab lúc này.");
+            }
+
+            var dto = await resp.Content.ReadFromJsonAsync<IotShareDto>(cancellationToken: ct);
+            return new IotShareToggleResult(true, dto?.ShareToken, dto?.Has3DModel ?? false);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "TeamWorkspace unreachable while toggling IoT share for {ProjectId}", projectId);
+            return new IotShareToggleResult(false, ErrorMessage: "Không kết nối được tới TeamWorkspace.");
+        }
+    }
 
     private async Task<ForwardResult> SendAsync(HttpMethod method, string path, object? body, CancellationToken ct)
     {

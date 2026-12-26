@@ -1,11 +1,27 @@
 namespace DNTU.SkillBridge.Application.Showcase.Services;
 
-/// <summary>Public showcase read operations for the "Sản phẩm sinh viên" pages.</summary>
+/// <summary>Public showcase read/inquiry operations and workspace publishing config operations.</summary>
 public interface IShowcaseService
 {
-    /// <summary>Lists active student products ordered by their curated sort order.</summary>
+    Task<ShowcaseOverviewResponse> GetOverviewAsync(CancellationToken cancellationToken);
+
     Task<IReadOnlyCollection<StudentProductResponse>> GetStudentProductsAsync(CancellationToken cancellationToken);
 
-    /// <summary>Returns a single active student product by slug, or null when it does not exist.</summary>
     Task<StudentProductResponse?> GetStudentProductBySlugAsync(string slug, CancellationToken cancellationToken);
+
+    Task<ShowcaseInquiryResponse?> CreateInquiryAsync(
+        string slug,
+        CreateShowcaseInquiryRequest request,
+        Guid? requesterUserId,
+        CancellationToken cancellationToken);
+
+    Task<IReadOnlyCollection<ShowcaseInquiryResponse>> ListInquiriesAsync(CancellationToken cancellationToken);
+
+    Task<ProjectShowcaseConfigResponse?> GetProjectConfigAsync(Guid projectId, bool canFeature, CancellationToken cancellationToken);
+
+    Task<ProjectShowcaseConfigResponse?> UpsertProjectConfigAsync(
+        Guid projectId,
+        UpdateProjectShowcaseConfigRequest request,
+        bool canFeature,
+        CancellationToken cancellationToken);
 }

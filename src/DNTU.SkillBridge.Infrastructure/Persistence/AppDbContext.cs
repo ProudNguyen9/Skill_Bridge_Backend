@@ -93,6 +93,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<ProjectRiskSnapshot> ProjectRiskSnapshots => Set<ProjectRiskSnapshot>();
     public DbSet<ProjectRiskHistory> ProjectRiskHistory => Set<ProjectRiskHistory>();
     public DbSet<StudentProduct> StudentProducts => Set<StudentProduct>();
+    public DbSet<StudentProductInquiry> StudentProductInquiries => Set<StudentProductInquiry>();
     public DbSet<TechnicalSubmissionReview> TechnicalSubmissionReviews => Set<TechnicalSubmissionReview>();
     public DbSet<BusinessSubmissionReview> BusinessSubmissionReviews => Set<BusinessSubmissionReview>();
     public DbSet<Course> Courses => Set<Course>();

@@ -13,6 +13,8 @@ public enum ForwardStatus
 
 public sealed record ForwardResult(ForwardStatus Status, Guid? Id = null, Guid? Version = null, string? ErrorMessage = null);
 
+public sealed record IotShareToggleResult(bool Success, string? ShareToken = null, bool Has3DModel = false, string? ErrorMessage = null);
+
 /// <summary>
 /// Forwards task, comment, and checklist mutations to TeamWorkspace Internal API
 /// when a project has an ACTIVE row in dbo.workspace_links.
@@ -21,6 +23,7 @@ public interface ITeamWorkspaceForwarder
 {
     Task<WorkspaceLink?> GetActiveLinkAsync(Guid projectId, CancellationToken ct);
     Task<IReadOnlyDictionary<Guid, WorkspaceLink>> GetActiveLinksAsync(IReadOnlyCollection<Guid> projectIds, CancellationToken ct);
+    Task<IotShareToggleResult> ToggleIotShareAsync(Guid projectId, bool enable, CancellationToken ct);
     Task<ForwardResult> CreateTaskAsync(Guid projectId, Guid actorUserId, CreateProjectTaskRequest request, CancellationToken ct, ProjectTaskStatus status = ProjectTaskStatus.BACKLOG, Guid? assigneeStudentId = null, IReadOnlyList<Guid>? assigneeStudentIds = null);
     Task<ForwardResult> UpdateTaskAsync(Guid projectId, Guid taskId, Guid actorUserId, UpdateProjectTaskRequest request, CancellationToken ct);
     Task<ForwardResult> MoveTaskAsync(Guid projectId, Guid taskId, Guid actorUserId, MoveProjectTaskRequest request, CancellationToken ct);

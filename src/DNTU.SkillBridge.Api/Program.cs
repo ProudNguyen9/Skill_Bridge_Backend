@@ -581,7 +581,6 @@ using (var scope = app.Services.CreateScope())
     }
     await CatalogSeed.SeedAsync(dbContext, CancellationToken.None);
     await AiAssistantSeed.SeedAsync(dbContext, CancellationToken.None);
-    await ShowcaseSeed.SeedAsync(dbContext, CancellationToken.None);
 }
 
 if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Test") && !builder.Configuration.GetValue<bool>("Email:Enabled"))
