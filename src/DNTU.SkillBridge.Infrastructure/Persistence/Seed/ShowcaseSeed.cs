@@ -77,7 +77,7 @@ public static class ShowcaseSeed
                 Price: 45000000m,
                 PriceNote: "Bao gồm source code, tài liệu vận hành và 1 tháng hỗ trợ triển khai",
                 AccentKey: "warehouse",
-                CoverImage: "/assets/dntu-computer-lab.jpg",
+                CoverImage: "/assets/projects/smart-wms-ml-2.jpg",
                 Score: null,
                 DescriptionJson: J(new[]
                 {
@@ -142,7 +142,7 @@ public static class ShowcaseSeed
                 Price: null,
                 PriceNote: "Đã chuyển giao — nhận yêu cầu phát triển phiên bản mới",
                 AccentKey: "port",
-                CoverImage: "/assets/dntu-students.jpg",
+                CoverImage: "/assets/projects/smart-port-ocr-1.jpg",
                 Score: null,
                 DescriptionJson: J(new[]
                 {
@@ -205,7 +205,7 @@ public static class ShowcaseSeed
                 Price: 18000000m,
                 PriceNote: "Bàn giao trọn gói: Mã nguồn, bản vẽ mạch PCB Altium, 1 trạm kit mẫu hoàn chỉnh và 30 ngày hỗ trợ kỹ thuật tận nơi",
                 AccentKey: "agri",
-                CoverImage: "/assets/dntu-engineering.jpg",
+                CoverImage: "/assets/companies/greentech-smart-greenhouse.jpg",
                 Score: "9.2/10 — Xếp loại Xuất sắc",
                 DescriptionJson: J(new[]
                 {
@@ -307,7 +307,7 @@ public static class ShowcaseSeed
                 Price: null,
                 PriceNote: "Nguồn mở MIT — doanh nghiệp có thể tự triển khai hoặc mời tác giả hợp tác",
                 AccentKey: "fintech",
-                CoverImage: "/assets/dntu-computer-lab.jpg",
+                CoverImage: "/assets/projects/fintech-fraud-ai-1.jpg",
                 Score: null,
                 DescriptionJson: J(new[]
                 {
@@ -368,7 +368,7 @@ public static class ShowcaseSeed
                 Price: null,
                 PriceNote: "Nguồn mở cho giáo dục — nhận yêu cầu tùy biến cho đơn vị khác",
                 AccentKey: "education",
-                CoverImage: "/assets/dntu-laboratory.jpg",
+                CoverImage: "/assets/dntu-computer-lab.jpg",
                 Score: null,
                 DescriptionJson: J(new[]
                 {
@@ -431,7 +431,7 @@ public static class ShowcaseSeed
                 Price: 32000000m,
                 PriceNote: "Bản quyền cho 1 cơ sở; hỗ trợ cài đặt & đào tạo nhân viên",
                 AccentKey: "health",
-                CoverImage: "/assets/dntu-students.jpg",
+                CoverImage: "/assets/projects/telemedicine-1.jpg",
                 Score: null,
                 DescriptionJson: J(new[]
                 {
@@ -495,7 +495,7 @@ public static class ShowcaseSeed
                 Price: null,
                 PriceNote: "Nhận yêu cầu hợp tác phát triển tiếp / nghiên cứu sinh viên theo đề tài",
                 AccentKey: "ai",
-                CoverImage: "/assets/dntu-computer-lab.jpg",
+                CoverImage: "/assets/projects/ai-chatbot-crm-2.jpg",
                 Score: null,
                 DescriptionJson: J(new[]
                 {
@@ -556,7 +556,7 @@ public static class ShowcaseSeed
                 Price: null,
                 PriceNote: "Mời doanh nghiệp đồng tài trợ phát triển bản thương mại hóa",
                 AccentKey: "traffic",
-                CoverImage: "/assets/dntu-engineering.jpg",
+                CoverImage: "/assets/projects/smart-port-ocr-2.jpg",
                 Score: null,
                 DescriptionJson: J(new[]
                 {
@@ -619,7 +619,7 @@ public static class ShowcaseSeed
                 Price: 58000000m,
                 PriceNote: "Theo số camera; giá đã gồm cấu hình mô hình cho mặt bằng của bạn",
                 AccentKey: "retail",
-                CoverImage: "/assets/dntu-laboratory.jpg",
+                CoverImage: "/assets/projects/smart-retail-pos-1.jpg",
                 Score: null,
                 DescriptionJson: J(new[]
                 {

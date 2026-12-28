@@ -25,7 +25,7 @@ public static class HomeCmsDefaultPayload
           { "label": "Bài toán doanh nghiệp", "href": "/projects" },
           { "label": "Sản phẩm sinh viên", "href": "/products" },
           { "label": "Tin tức", "href": "/news" },
-          { "label": "Về SkillBridge", "href": "/about" }
+          { "label": "Về chúng tôi", "href": "/about" }
         ],
         "loginLabel": "Đăng nhập",
         "joinLabel": "Tham gia ngay",
@@ -134,27 +134,27 @@ public static class HomeCmsDefaultPayload
       },
       "audience": {
         "eyebrow": "BẮT ĐẦU HÀNH TRÌNH",
-        "title": "Chọn lối đi phù hợp với bạn trên DNTU SkillBridge",
+        "title": "Chọn lối đi phù hợp với bạn",
         "subtitle": "Hệ sinh thái mở kết nối toàn diện sinh viên, doanh nghiệp, giảng viên và các đơn vị nghiên cứu ứng dụng thực tế.",
         "cards": [
           {
-            "id": "student", "roleLabel": "Dành cho Sinh viên", "title": "Làm đồ án thật - Nhận trợ cấp thật",
-            "description": "Nhận bài toán thực tế trực tiếp từ công ty, giảng viên hướng dẫn bảo trợ, tích lũy điểm học phần chuyên ngành và chứng nhận năng lực số.",
+            "id": "student", "roleLabel": "Dành cho Sinh viên", "title": "Làm đồ án thật",
+            "description": "Nhận bài toán thực tế từ doanh nghiệp, có giảng viên hướng dẫn, tích lũy điểm học phần và chứng nhận năng lực số.",
             "badges": ["Có phụ cấp dự án", "Tích lũy Skill Passport", "Quy đổi điểm đồ án môn"], "actionLabel": "Khám phá bài toán", "actionHref": "/projects"
           },
           {
-            "id": "company", "roleLabel": "Dành cho Doanh nghiệp", "title": "Đưa bài toán vào trường - Nhận sản phẩm",
-            "description": "Tiếp cận sinh viên công nghệ được đào tạo bài bản, nghiệm thu mã nguồn theo chuẩn công nghiệp và tối ưu chi phí R&D.",
+            "id": "company", "roleLabel": "Dành cho Doanh nghiệp", "title": "Trao bài toán thật",
+            "description": "Tiếp cận sinh viên được đào tạo bài bản, nghiệm thu mã nguồn chuẩn công nghiệp và tối ưu chi phí R&D.",
             "badges": ["Nghiệm thu theo Sprint", "Giảng viên thẩm định", "Tuyển dụng nhân tài sớm"], "actionLabel": "Đăng bài toán ngay", "actionHref": "/company/projects/create"
           },
           {
-            "id": "lecturer", "roleLabel": "Dành cho Giảng viên", "title": "Bảo trợ học thuật - Chuyển giao tri thức",
-            "description": "Đóng vai trò Mentor chuyên môn, giám sát tiến độ Git/Clean Code và chấm điểm chuẩn mực theo Rubric khoa CNTT.",
+            "id": "lecturer", "roleLabel": "Dành cho Giảng viên", "title": "Bảo trợ học thuật",
+            "description": "Đồng hành cùng nhóm với vai trò cố vấn, giám sát tiến độ trên Git và chấm điểm theo Rubric của Khoa CNTT.",
             "badges": ["Chuẩn Rubric Khoa", "Giám sát Git và Code quality", "Minh chứng NCKH"], "actionLabel": "Vào cổng giảng viên", "actionHref": "/lecturer/dashboard"
           },
           {
-            "id": "faculty", "roleLabel": "Khoa & Đơn vị liên kết", "title": "Chuẩn hóa liên kết đào tạo ứng dụng",
-            "description": "Giám sát toàn diện các chỉ số liên kết doanh nghiệp, lưu trữ minh chứng chuẩn đầu ra ABET/AUN và nâng cao chất lượng đào tạo.",
+            "id": "faculty", "roleLabel": "Khoa & Đơn vị liên kết", "title": "Chuẩn hóa đào tạo",
+            "description": "Theo dõi chỉ số hợp tác doanh nghiệp, lưu trữ minh chứng ABET/AUN và nâng cao chất lượng đào tạo.",
             "badges": ["Chuẩn đầu ra ABET/AUN", "Dashboard đo lường KPI", "Lưu trữ minh chứng số"], "actionLabel": "Tìm hiểu mô hình", "actionHref": "/about"
           }
         ]
@@ -166,7 +166,7 @@ public static class HomeCmsDefaultPayload
             { "label": "Bài toán doanh nghiệp", "href": "/projects" },
             { "label": "Sản phẩm sinh viên", "href": "/products" },
             { "label": "Tin tức & Sự kiện", "href": "/news" },
-            { "label": "Về SkillBridge", "href": "/about" },
+            { "label": "Về chúng tôi", "href": "/about" },
             { "label": "Hồ sơ năng lực", "href": "/student/portfolio" }
           ] },
           { "title": "Dành cho bạn", "links": [
