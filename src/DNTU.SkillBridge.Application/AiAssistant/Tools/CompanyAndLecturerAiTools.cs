@@ -282,7 +282,7 @@ public sealed class MeetingMinutesToKanbanTool(
 public sealed class ScheduleProjectMeetingTool(IMeetingService meetingService) : IAiTool
 {
     public string Name => "schedule_project_meeting";
-    public string Description => "Đặt lịch họp Sprint hoặc họp hướng dẫn cho dự án (chỉ dành cho Doanh nghiệp hoặc Giảng viên của dự án).";
+    public string Description => "Đặt lịch họp Sprint hoặc họp hướng dẫn cho dự án (Doanh nghiệp, Giảng viên, Admin hoặc Sinh viên thành viên khi cài đặt dự án cho phép).";
     public bool RequiresConfirmation => true;
     public bool IsDeepReasoningPreferred => false;
 
@@ -302,7 +302,12 @@ public sealed class ScheduleProjectMeetingTool(IMeetingService meetingService) :
         """);
 
     public bool IsAuthorized(ICurrentUser currentUser) =>
-        currentUser.IsAuthenticated && (currentUser.Roles.Contains(RoleNames.Company) || currentUser.Roles.Contains(RoleNames.Lecturer));
+        currentUser.IsAuthenticated && (
+            currentUser.Roles.Contains(RoleNames.Company)
+            || currentUser.Roles.Contains(RoleNames.Lecturer)
+            || currentUser.Roles.Contains(RoleNames.Student)
+            || currentUser.Roles.Contains(RoleNames.Admin)
+            || currentUser.Roles.Contains(RoleNames.SuperAdmin));
 
     public Task<AiPendingActionPreview?> BuildPendingPreviewAsync(JsonElement args, ICurrentUser currentUser, CancellationToken cancellationToken) =>
         Task.FromResult<AiPendingActionPreview?>(new AiPendingActionPreview(
@@ -333,7 +338,11 @@ public sealed class ScheduleProjectMeetingTool(IMeetingService meetingService) :
 
         if (meeting is null) return new AiToolExecutionResult(false, "{\"error\":\"Không thể tạo cuộc họp (kiểm tra quyền dự án).\"}");
 
-        var route = currentUser.Roles.Contains(RoleNames.Company) ? "/company/meetings" : "/lecturer/schedule";
+        var route = currentUser.Roles.Contains(RoleNames.Company)
+            ? "/company/meetings"
+            : currentUser.Roles.Contains(RoleNames.Lecturer)
+                ? "/lecturer/schedule"
+                : "/student/meetings";
         return new AiToolExecutionResult(
             true,
             AiToolSchemaHelper.Serialize(meeting),

@@ -538,8 +538,13 @@ public sealed class MeetingRepository(
     private async Task<bool> CanScheduleAsync(Guid userId, Guid projectId, CancellationToken cancellationToken)
     {
         if (await CanManageAsync(userId, projectId, cancellationToken)) return true;
-        return await dbContext.ProjectMembers.AnyAsync(member => member.ProjectId == projectId && member.IsActive && member.Student.UserId == userId, cancellationToken) &&
-            await dbContext.WorkspaceSettings.AnyAsync(settings => settings.ProjectId == projectId && settings.MembersCanScheduleMeetings, cancellationToken);
+        var isActiveMember = await dbContext.ProjectMembers.AnyAsync(
+            member => member.ProjectId == projectId && member.IsActive && member.Student.UserId == userId,
+            cancellationToken);
+        if (!isActiveMember) return false;
+        var settings = await dbContext.WorkspaceSettings.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.ProjectId == projectId, cancellationToken);
+        return settings?.MembersCanScheduleMeetings ?? true;
     }
 
     private async Task<bool> CanManageAsync(Guid userId, Guid projectId, CancellationToken cancellationToken) =>
