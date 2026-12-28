@@ -17,7 +17,8 @@ public sealed class NotificationsController(
     INotificationService notificationService,
     ICurrentUser currentUser,
     IAdministrationRepository administrationRepository,
-    IUnitOfWork unitOfWork) : ControllerBase
+    IUnitOfWork unitOfWork,
+    IWebPushSender webPushSender) : ControllerBase
 {
     private const string PushCategoryPrefix = "mobile.push.u.";
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -63,6 +64,11 @@ public sealed class NotificationsController(
     [HttpDelete("notifications/{id:guid}")] public async Task<IActionResult> Delete(Guid id, CancellationToken ct) => await notificationService.DeleteAsync(UserId, id, ct) ? NoContent() : NotFound();
     [HttpGet("notification-preferences")] public async Task<ActionResult<ApiResponse<NotificationPreferenceResponse>>> GetPreferences(CancellationToken ct) => Ok(new ApiResponse<NotificationPreferenceResponse>(await notificationService.GetPreferencesAsync(UserId, ct)));
     [HttpPut("notification-preferences")] public async Task<ActionResult<ApiResponse<NotificationPreferenceResponse>>> UpdatePreferences(UpdateNotificationPreferenceRequest request, CancellationToken ct) => Ok(new ApiResponse<NotificationPreferenceResponse>(await notificationService.UpdatePreferencesAsync(UserId, request, ct)));
+
+    /// <summary>Cấu hình để trình duyệt đăng ký nhận thông báo đẩy qua OneSignal.</summary>
+    [HttpGet("notifications/web-push")]
+    public ActionResult<ApiResponse<WebPushClientConfig>> WebPushConfig() =>
+        Ok(new ApiResponse<WebPushClientConfig>(webPushSender.GetClientConfig(UserId)));
 
     [HttpPost("notifications/push-tokens")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
