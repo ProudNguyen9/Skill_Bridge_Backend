@@ -36,6 +36,7 @@ public sealed class OutboxProcessor(
         var hub = scope.ServiceProvider.GetRequiredService<IHubContext<NotificationHub>>();
         var notificationWriter = scope.ServiceProvider.GetRequiredService<INotificationWriter>();
         var meetingEmailSender = scope.ServiceProvider.GetRequiredService<IMeetingReminderEmailSender>();
+        var webPushSender = scope.ServiceProvider.GetRequiredService<IWebPushSender>();
         var messages = await dbContext.OutboxMessages.Where(x => x.ProcessedAt == null && x.AvailableAt <= DateTimeOffset.UtcNow).OrderBy(x => x.CreatedAt).Take(50).ToListAsync(cancellationToken);
         foreach (var message in messages)
         {
@@ -50,6 +51,7 @@ public sealed class OutboxProcessor(
                     {
                         await hub.Clients.User(notification.UserId.ToString()).SendAsync("notifications.changed", new { notificationId = notification.NotificationId, change = "created" }, cancellationToken);
                         await DispatchExpoPushBestEffortAsync(notification, dbContext, httpClientFactory, logger, cancellationToken);
+                        await DispatchWebPushBestEffortAsync(notification, dbContext, webPushSender, logger, cancellationToken);
                     }
                 }
                 else if (message.Type == "meeting.reminder.schedule")
@@ -235,6 +237,48 @@ public sealed class OutboxProcessor(
     private sealed record AiReminderJob(Guid UserId, string Title, string? Note, string? Url, Guid? SourceNotificationId);
     private sealed record ExpoPushTokenEntry(string Token, string? Platform);
 
+    private static string? ReadActionUrl(string? payloadJson)
+    {
+        if (string.IsNullOrWhiteSpace(payloadJson)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(payloadJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+            if (doc.RootElement.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String) return u.GetString();
+            if (doc.RootElement.TryGetProperty("actionUrl", out var au) && au.ValueKind == JsonValueKind.String) return au.GetString();
+        }
+        catch (JsonException)
+        {
+            // Ignore non-JSON payloads
+        }
+
+        return null;
+    }
+
+    private static async Task DispatchWebPushBestEffortAsync(
+        NotificationOutboxEvent evt,
+        AppDbContext dbContext,
+        IWebPushSender webPushSender,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var entity = await dbContext.Notifications.AsNoTracking()
+                .SingleOrDefaultAsync(x => x.Id == evt.NotificationId, cancellationToken);
+            if (entity is null || entity.ReadAt is not null) return;
+
+            await webPushSender.SendAsync(
+                new WebPushMessage(entity.Id, evt.UserId, entity.Type, entity.Title, ReadActionUrl(entity.PayloadJson)),
+                cancellationToken);
+        }
+        // HttpClient timeout cũng ném OperationCanceledException: chỉ dừng khi app thật sự đang tắt.
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Best-effort web push dispatch failed for notification {NotificationId}.", evt.NotificationId);
+        }
+    }
+
     private static async Task DispatchExpoPushBestEffortAsync(
         NotificationOutboxEvent evt,
         AppDbContext dbContext,
@@ -264,26 +308,7 @@ public sealed class OutboxProcessor(
                 .SingleOrDefaultAsync(x => x.Id == evt.NotificationId, cancellationToken);
             if (entity is null || entity.ReadAt is not null) return;
 
-            string? actionUrl = null;
-            if (!string.IsNullOrWhiteSpace(entity.PayloadJson))
-            {
-                try
-                {
-                    using var doc = JsonDocument.Parse(entity.PayloadJson);
-                    if (doc.RootElement.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String)
-                    {
-                        actionUrl = u.GetString();
-                    }
-                    else if (doc.RootElement.TryGetProperty("actionUrl", out var au) && au.ValueKind == JsonValueKind.String)
-                    {
-                        actionUrl = au.GetString();
-                    }
-                }
-                catch (JsonException)
-                {
-                    // Ignore non-JSON payloads
-                }
-            }
+            var actionUrl = ReadActionUrl(entity.PayloadJson);
 
             var messages = tokens.Select(token => new
             {

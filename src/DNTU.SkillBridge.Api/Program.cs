@@ -40,7 +40,10 @@ if (!File.Exists(envFile) && builder.Environment.IsDevelopment())
 {
     envFile = Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, "..", "..", ".env"));
 }
-if (File.Exists(envFile))
+// .env của máy dev trỏ tới dịch vụ thật và ghi đè cấu hình test, nên test không bao giờ được nạp file này.
+var dotEnvDisabled = builder.Environment.IsEnvironment("Test")
+    || Environment.GetEnvironmentVariable("SKILLBRIDGE_DISABLE_DOTENV") == "1";
+if (!dotEnvDisabled && File.Exists(envFile))
 {
     var envSettings = DotNetEnv.Env.NoEnvVars().Load(envFile)
         .Where(entry => !string.IsNullOrWhiteSpace(entry.Value))
@@ -178,6 +181,11 @@ builder.Services
     .ValidateOnStart();
 
 builder.Services
+    .AddOptions<OneSignalOptions>()
+    .BindConfiguration(OneSignalOptions.SectionName)
+    .ValidateOnStart();
+
+builder.Services
     .AddOptions<GoogleCalendarOptions>()
     .BindConfiguration(GoogleCalendarOptions.SectionName)
     .ValidateOnStart();
@@ -216,6 +224,7 @@ builder.Services.AddSingleton<IValidateOptions<JwtOptions>, AppOptionsValidator>
 builder.Services.AddSingleton<IValidateOptions<CorsOptions>, AppOptionsValidator>();
 builder.Services.AddSingleton<IValidateOptions<StorageOptions>, AppOptionsValidator>();
 builder.Services.AddSingleton<IValidateOptions<EmailOptions>, AppOptionsValidator>();
+builder.Services.AddSingleton<IValidateOptions<OneSignalOptions>, AppOptionsValidator>();
 builder.Services.AddSingleton<IValidateOptions<PaymentOptions>, AppOptionsValidator>();
 builder.Services.AddSingleton<IValidateOptions<SePayOptions>, AppOptionsValidator>();
 builder.Services.AddSingleton<IValidateOptions<RedisOptions>, AppOptionsValidator>();
@@ -345,6 +354,10 @@ builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiToo
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.TwCommitPlanTool>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.TwScheduleMeetingTool>();
 builder.Services.AddHttpClient("ExpoPush", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(5);
+});
+builder.Services.AddHttpClient<DNTU.SkillBridge.Application.Notifications.IWebPushSender, DNTU.SkillBridge.Infrastructure.Notifications.OneSignalWebPushSender>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(5);
 });

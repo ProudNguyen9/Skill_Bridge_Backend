@@ -102,6 +102,18 @@ public sealed class EmailOptions
     public string? FromName { get; init; }
 }
 
+public sealed class OneSignalOptions
+{
+    public const string SectionName = "OneSignal";
+
+    public bool Enabled { get; init; }
+
+    public string? AppId { get; init; }
+
+    /// <summary>App API key. Server-side only; never return it to a client.</summary>
+    public string? RestApiKey { get; init; }
+}
+
 public sealed class GoogleCalendarOptions
 {
     public const string SectionName = "GoogleCalendar";
@@ -242,7 +254,7 @@ public sealed class CatalogAllowanceOptions
     public CatalogRangeOptions Amount { get; init; } = new(0, 100_000_000);
 }
 
-public sealed class AppOptionsValidator : IValidateOptions<AppOptions>, IValidateOptions<JwtOptions>, IValidateOptions<CorsOptions>, IValidateOptions<StorageOptions>, IValidateOptions<EmailOptions>, IValidateOptions<PaymentOptions>, IValidateOptions<SePayOptions>, IValidateOptions<RedisOptions>, IValidateOptions<CatalogOptions>
+public sealed class AppOptionsValidator : IValidateOptions<AppOptions>, IValidateOptions<JwtOptions>, IValidateOptions<CorsOptions>, IValidateOptions<StorageOptions>, IValidateOptions<EmailOptions>, IValidateOptions<OneSignalOptions>, IValidateOptions<PaymentOptions>, IValidateOptions<SePayOptions>, IValidateOptions<RedisOptions>, IValidateOptions<CatalogOptions>
 {
     public ValidateOptionsResult Validate(string? name, AppOptions options) =>
         ValidatePlaceholderValues(options, [options.FrontendBaseUrl, options.PublicBaseUrl])
@@ -282,6 +294,11 @@ public sealed class AppOptionsValidator : IValidateOptions<AppOptions>, IValidat
         !options.Enabled
             ? ValidateOptionsResult.Success
             : Require("Email", options.ApiKey, options.FromAddress, options.FromName);
+
+    public ValidateOptionsResult Validate(string? name, OneSignalOptions options) =>
+        !options.Enabled
+            ? ValidateOptionsResult.Success
+            : Require("OneSignal", options.AppId, options.RestApiKey);
 
     public ValidateOptionsResult Validate(string? name, PaymentOptions options) =>
         !options.Enabled || string.Equals(options.Currency, "VND", StringComparison.OrdinalIgnoreCase)
