@@ -23,12 +23,17 @@ public enum StudentProductStatus
 }
 
 /// <summary>
-/// Published student product shown on the public "Sản phẩm sinh viên" showcase.
-/// Nested collections (members, features, metrics, specs...) are stored as JSON columns,
-/// matching the codebase convention for content blobs.
+/// Published showcase metadata linked to a real <see cref="DNTU.SkillBridge.Domain.Projects.Project"/>.
+/// Live progress, milestones, submissions, members, mentor, and TeamWorkspace IoT/Wiki demos
+/// are always projected directly from real database records — never mocked.
 /// </summary>
 public sealed class StudentProduct : AuditableEntity
 {
+    public Guid? ProjectId { get; private set; }
+    public bool IsPublished { get; private set; } = true;
+    public bool IsFeatured { get; private set; }
+    public string? PublicWikiShareId { get; private set; }
+
     public string Slug { get; private set; } = string.Empty;
     public string Title { get; private set; } = string.Empty;
     public string Summary { get; private set; } = string.Empty;
@@ -66,7 +71,7 @@ public sealed class StudentProduct : AuditableEntity
 
     private StudentProduct() { }
 
-    /// <summary>All mutable content of a student product, used by create and update alike.</summary>
+    /// <summary>Mutable showcase overrides linked to a real project.</summary>
     public sealed record Content(
         string Title,
         string Summary,
@@ -99,7 +104,11 @@ public sealed class StudentProduct : AuditableEntity
         string MetricsJson,
         string GalleryImagesJson,
         string SpecsJson,
-        string DeliverablesJson);
+        string DeliverablesJson,
+        Guid? ProjectId = null,
+        bool IsPublished = true,
+        bool IsFeatured = false,
+        string? PublicWikiShareId = null);
 
     public StudentProduct(string slug, Content content)
     {
@@ -107,7 +116,76 @@ public sealed class StudentProduct : AuditableEntity
         Apply(content);
     }
 
+    public StudentProduct(Guid projectId, string slug, string title, string summary, string category)
+    {
+        ProjectId = projectId;
+        Slug = slug.Trim().ToLowerInvariant();
+        Title = title.Trim();
+        Summary = summary.Trim();
+        Category = category.Trim();
+        AuthorType = StudentProductAuthorType.TEAM;
+        License = StudentProductLicense.REQUEST;
+        Status = StudentProductStatus.SHOWCASE;
+        IsPublished = true;
+        IsFeatured = false;
+        IsActive = true;
+    }
+
     public void Update(Content content) => Apply(content);
+
+    public void UpdateFromWorkspace(
+        bool isPublished,
+        bool isFeatured,
+        string? titleOverride,
+        string? summaryOverride,
+        string? categoryOverride,
+        StudentProductLicense license,
+        decimal? price,
+        string? priceNote,
+        string? demoUrl,
+        string? demoVideoUrl,
+        string? repoUrl,
+        string? coverImage,
+        string? publicWikiShareId,
+        string? galleryImagesJson,
+        string? featuresJson,
+        string? outcomesJson,
+        string? deliverablesJson,
+        string? specsJson)
+    {
+        IsPublished = isPublished;
+        IsFeatured = isFeatured;
+        IsActive = true;
+        if (!string.IsNullOrWhiteSpace(titleOverride)) Title = titleOverride.Trim();
+        if (!string.IsNullOrWhiteSpace(summaryOverride)) Summary = summaryOverride.Trim();
+        if (!string.IsNullOrWhiteSpace(categoryOverride)) Category = categoryOverride.Trim();
+        License = license;
+        Price = price;
+        PriceNote = BlankToNull(priceNote);
+        DemoUrl = BlankToNull(demoUrl);
+        DemoVideoUrl = BlankToNull(demoVideoUrl);
+        RepoUrl = BlankToNull(repoUrl);
+        CoverImage = BlankToNull(coverImage);
+        PublicWikiShareId = BlankToNull(publicWikiShareId);
+        if (galleryImagesJson is not null) GalleryImagesJson = JsonOrEmpty(galleryImagesJson);
+        if (featuresJson is not null) FeaturesJson = JsonOrEmpty(featuresJson);
+        if (outcomesJson is not null) OutcomesJson = JsonOrEmpty(outcomesJson);
+        if (deliverablesJson is not null) DeliverablesJson = JsonOrEmpty(deliverablesJson);
+        if (specsJson is not null) SpecsJson = JsonOrEmpty(specsJson);
+        UpdatedAt = DateTimeOffset.UtcNow;
+    }
+
+    public void SetFeatured(bool isFeatured)
+    {
+        IsFeatured = isFeatured;
+        UpdatedAt = DateTimeOffset.UtcNow;
+    }
+
+    public void IncrementInterestCount()
+    {
+        InterestCount += 1;
+        UpdatedAt = DateTimeOffset.UtcNow;
+    }
 
     public void Deactivate() => IsActive = false;
 
@@ -115,6 +193,10 @@ public sealed class StudentProduct : AuditableEntity
 
     private void Apply(Content content)
     {
+        ProjectId = content.ProjectId;
+        IsPublished = content.IsPublished;
+        IsFeatured = content.IsFeatured;
+        PublicWikiShareId = BlankToNull(content.PublicWikiShareId);
         Title = content.Title.Trim();
         Summary = content.Summary.Trim();
         Category = content.Category.Trim();
@@ -154,4 +236,44 @@ public sealed class StudentProduct : AuditableEntity
 
     private static string JsonOrEmpty(string? value) =>
         string.IsNullOrWhiteSpace(value) ? "[]" : value;
+}
+
+/// <summary>Persistent customer inquiry submitted from the public showcase pages.</summary>
+public sealed class StudentProductInquiry : AuditableEntity
+{
+    public Guid ProjectId { get; private set; }
+    public string ProductSlug { get; private set; } = string.Empty;
+    public string ProductTitle { get; private set; } = string.Empty;
+    public string Intent { get; private set; } = "cooperate";
+    public string FullName { get; private set; } = string.Empty;
+    public string Company { get; private set; } = string.Empty;
+    public string Email { get; private set; } = string.Empty;
+    public string? Message { get; private set; }
+    public Guid? RequesterUserId { get; private set; }
+    public string Status { get; private set; } = "NEW";
+
+    private StudentProductInquiry() { }
+
+    public StudentProductInquiry(
+        Guid projectId,
+        string productSlug,
+        string productTitle,
+        string intent,
+        string fullName,
+        string company,
+        string email,
+        string? message,
+        Guid? requesterUserId)
+    {
+        ProjectId = projectId;
+        ProductSlug = productSlug.Trim().ToLowerInvariant();
+        ProductTitle = productTitle.Trim();
+        Intent = intent.Trim();
+        FullName = fullName.Trim();
+        Company = company.Trim();
+        Email = email.Trim();
+        Message = string.IsNullOrWhiteSpace(message) ? null : message.Trim();
+        RequesterUserId = requesterUserId;
+        Status = "NEW";
+    }
 }

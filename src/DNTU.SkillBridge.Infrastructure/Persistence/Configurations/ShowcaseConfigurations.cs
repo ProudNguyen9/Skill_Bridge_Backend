@@ -1,3 +1,4 @@
+using DNTU.SkillBridge.Domain.Projects;
 using DNTU.SkillBridge.Domain.Showcase;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -10,6 +11,10 @@ public sealed class StudentProductConfiguration : IEntityTypeConfiguration<Stude
     {
         builder.ToTable("student_products");
         builder.HasKey(entity => entity.Id);
+        builder.Property(entity => entity.ProjectId);
+        builder.Property(entity => entity.IsPublished).HasDefaultValue(true).IsRequired();
+        builder.Property(entity => entity.IsFeatured).HasDefaultValue(false).IsRequired();
+        builder.Property(entity => entity.PublicWikiShareId).HasMaxLength(100);
         builder.Property(entity => entity.Slug).HasMaxLength(220).IsRequired();
         builder.Property(entity => entity.Title).HasMaxLength(300).IsRequired();
         builder.Property(entity => entity.Summary).HasMaxLength(1000).IsRequired();
@@ -41,6 +46,35 @@ public sealed class StudentProductConfiguration : IEntityTypeConfiguration<Stude
         builder.Property(entity => entity.SpecsJson).HasColumnType("nvarchar(max)").IsRequired();
         builder.Property(entity => entity.DeliverablesJson).HasColumnType("nvarchar(max)").IsRequired();
         builder.HasIndex(entity => entity.Slug).IsUnique();
+        builder.HasIndex(entity => entity.ProjectId).IsUnique().HasFilter("[ProjectId] IS NOT NULL");
         builder.HasIndex(entity => new { entity.IsActive, entity.SortOrder });
+        builder.HasOne<Project>()
+            .WithMany()
+            .HasForeignKey(entity => entity.ProjectId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+public sealed class StudentProductInquiryConfiguration : IEntityTypeConfiguration<StudentProductInquiry>
+{
+    public void Configure(EntityTypeBuilder<StudentProductInquiry> builder)
+    {
+        builder.ToTable("student_product_inquiries");
+        builder.HasKey(entity => entity.Id);
+        builder.Property(entity => entity.ProjectId).IsRequired();
+        builder.Property(entity => entity.ProductSlug).HasMaxLength(220).IsRequired();
+        builder.Property(entity => entity.ProductTitle).HasMaxLength(300).IsRequired();
+        builder.Property(entity => entity.Intent).HasMaxLength(40).IsRequired();
+        builder.Property(entity => entity.FullName).HasMaxLength(150).IsRequired();
+        builder.Property(entity => entity.Company).HasMaxLength(200).IsRequired();
+        builder.Property(entity => entity.Email).HasMaxLength(320).IsRequired();
+        builder.Property(entity => entity.Message).HasMaxLength(2000);
+        builder.Property(entity => entity.Status).HasMaxLength(30).IsRequired();
+        builder.HasIndex(entity => new { entity.ProjectId, entity.CreatedAt });
+        builder.HasIndex(entity => new { entity.ProductSlug, entity.CreatedAt });
+        builder.HasOne<Project>()
+            .WithMany()
+            .HasForeignKey(entity => entity.ProjectId)
+            .OnDelete(DeleteBehavior.Cascade);
     }
 }

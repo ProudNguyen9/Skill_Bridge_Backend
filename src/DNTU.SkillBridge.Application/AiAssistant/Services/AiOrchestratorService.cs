@@ -2078,6 +2078,7 @@ public sealed class AiOrchestratorService(
         "iot_read" => "Đang đọc trạng thái IoT Lab...",
         "iot_catalog" => "Đang tra danh mục linh kiện...",
         "iot_circuit" => "Đang kéo thả linh kiện và nối dây...",
+        "iot_model" => "Đang lắp ghép mô hình 3D IoT...",
         "iot_code" => "Đang viết code Arduino...",
         "iot_sim" => "Đang điều khiển mô phỏng...",
         "iot_interact" => "Đang tác động lên linh kiện...",
@@ -2226,6 +2227,12 @@ public sealed class AiOrchestratorService(
                 && AiClientToolAvailability.IsIotTool(turn.ToolName);
             if (compressUi || compressIot)
             {
+                if (turn.Content.StartsWith("[Tóm tắt bước trước (", StringComparison.Ordinal))
+                {
+                    result.Add(turn);
+                    continue;
+                }
+
                 var summary = turn.ToolCallId is not null
                     && summariesByCallId is not null
                     && summariesByCallId.TryGetValue(turn.ToolCallId, out var known)

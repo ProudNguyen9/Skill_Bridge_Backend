@@ -338,6 +338,7 @@ builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiToo
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.IotReadTool>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.IotCatalogTool>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.IotCircuitTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.IotModelTool>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.IotCodeTool>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.IotSimTool>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.IotInteractTool>();
@@ -581,7 +582,6 @@ using (var scope = app.Services.CreateScope())
     }
     await CatalogSeed.SeedAsync(dbContext, CancellationToken.None);
     await AiAssistantSeed.SeedAsync(dbContext, CancellationToken.None);
-    await ShowcaseSeed.SeedAsync(dbContext, CancellationToken.None);
 }
 
 if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Test") && !builder.Configuration.GetValue<bool>("Email:Enabled"))
