@@ -105,7 +105,7 @@ public sealed class UiDragTool : ClientUiAgentToolBase
 public sealed class IotReadTool : ClientUiAgentToolBase
 {
     public override string Name => "iot_read";
-    public override string Description => "Đọc trạng thái IoT Lab đang mở: tổng quan (board, linh kiện, dây, net, file, trạng thái mô phỏng), code theo số dòng, log biên dịch, serial, mức chân GPIO, kết quả chấm bài. Luôn gọi trước khi sửa mạch/code để biết id linh kiện và tên chân hiện có.";
+    public override string Description => "Đọc trạng thái IoT Lab đang mở: tổng quan (board, linh kiện, dây, net, file, trạng thái mô phỏng, tóm tắt mô hình 3D), mô hình 3D chi tiết (vật thể, toạ độ, khe nối, linh kiện chưa gắn), trạng thái 3D trực tiếp lúc vận hành (môi trường, cảm biến, chấp hành, khí/khói, mực nước), code theo số dòng, log biên dịch, serial, mức chân GPIO, kết quả chấm bài. Luôn gọi trước khi sửa mạch/mô hình/code để biết id linh kiện, vật 3D và tên chân hiện có.";
     public override JsonElement ParameterSchema => AiToolSchemaHelper.ParseSchema("""
         {
           "type": "object",
@@ -113,8 +113,11 @@ public sealed class IotReadTool : ClientUiAgentToolBase
             "sections": {
               "type": "array",
               "description": "Các phần cần đọc. Mặc định ['overview'].",
-              "items": { "type": "string", "enum": ["overview", "code", "build_log", "serial", "pins", "grade", "mqtt"] }
+              "items": { "type": "string", "enum": ["overview", "model", "model_live", "code", "build_log", "serial", "pins", "grade", "mqtt"] }
             },
+            "modelQuery": { "type": "string", "description": "Từ khóa lọc vật 3D khi sections có 'model' (lọc theo id, loại, tên hoặc id linh kiện)." },
+            "offset": { "type": "integer", "description": "Vị trí bắt đầu khi đọc danh sách vật 3D (mặc định 0)." },
+            "limit": { "type": "integer", "description": "Số vật 3D tối đa mỗi lần đọc (mặc định 80, tối đa 150)." },
             "file": { "type": "string", "description": "Tên file cần đọc khi sections có 'code' (mặc định sketch.ino)." },
             "fromLine": { "type": "integer", "description": "Dòng bắt đầu (từ 1) khi đọc code." },
             "toLine": { "type": "integer", "description": "Dòng kết thúc khi đọc code (mỗi lần tối đa 160 dòng)." },
@@ -128,13 +131,19 @@ public sealed class IotReadTool : ClientUiAgentToolBase
 public sealed class IotCatalogTool : ClientUiAgentToolBase
 {
     public override string Name => "iot_catalog";
-    public override string Description => "Tra danh mục linh kiện IoT Lab. Không truyền gì để lấy danh sách loại linh kiện; truyền query để tìm theo tên; truyền types để lấy chi tiết từng loại (tên chân chính xác, vai trò chân, thuộc tính chỉnh được, mức mô phỏng thật/hành vi). BẮT BUỘC tra chân trước khi nối dây một loại linh kiện chưa biết.";
+    public override string Description => "Tra danh mục IoT Lab theo kind: 'parts' (mặc định — linh kiện mạch và tên chân chính xác), 'model_items' (vật thể 3D kèm kích thước cm, khe nối chấp hành slots và thông số params), 'templates' (mẫu mô hình 3D dựng sẵn), 'labs' (toàn bộ bài lab mẫu kể cả lab 3D), 'materials' (vật liệu bề mặt và tấm đế). BẮT BUỘC tra trước khi nối dây hoặc nối khe 3D chưa biết.";
     public override JsonElement ParameterSchema => AiToolSchemaHelper.ParseSchema("""
         {
           "type": "object",
           "properties": {
-            "query": { "type": "string", "description": "Từ khóa tìm theo tên hoặc mã loại, ví dụ 'led', 'siêu âm', 'dht'." },
-            "types": { "type": "array", "description": "Danh sách mã loại cần xem chi tiết chân, ví dụ ['esp32-devkit','led'].", "items": { "type": "string" } },
+            "kind": {
+              "type": "string",
+              "enum": ["parts", "model_items", "templates", "labs", "materials"],
+              "description": "Loại danh mục cần tra. Mặc định 'parts'."
+            },
+            "category": { "type": "string", "description": "Lọc theo tên danh mục vật 3D khi kind='model_items' (hỗ trợ tiếng Việt không dấu)." },
+            "query": { "type": "string", "description": "Từ khóa tìm theo tên hoặc mã loại, ví dụ 'led', 'siêu âm', 'cửa', 'biệt thự', 'fomex'." },
+            "types": { "type": "array", "description": "Danh sách mã loại cần xem chi tiết (chân linh kiện nếu kind='parts'; kích thước, slots, params nếu kind='model_items').", "items": { "type": "string" } },
             "reason": { "type": "string", "description": "Mô tả ngắn tiếng Việt." }
           }
         }
@@ -144,7 +153,7 @@ public sealed class IotCatalogTool : ClientUiAgentToolBase
 public sealed class IotCircuitTool : ClientUiAgentToolBase
 {
     public override string Name => "iot_circuit";
-    public override string Description => "Sửa mạch IoT Lab theo MỘT LÔ thao tác (người dùng thấy Cú kéo thả linh kiện và nối dây). Gộp mọi thao tác liên quan vào một lần gọi: thêm linh kiện rồi nối dây ngay trong cùng lô bằng id tự đặt. Chân viết dạng 'idLinhKiện:tênChân' (ví dụ 'esp:GPIO2', 'led1:A'). Cả lô là một bước hoàn tác. Kết quả trả về danh sách lỗi (nếu có), net sau khi sửa và cảnh báo mạch.";
+    public override string Description => "Sửa mạch 2D IoT Lab theo MỘT LÔ thao tác (hệ thống tự phóng to khung Mạch 2D + cột Linh kiện để người dùng thấy rõ Cú xóa mạch cũ, kéo thả từng linh kiện và kéo dây nối chân). Khi làm lại từ đầu trên bàn đã có mạch cũ, đặt op='clear_circuit' ở ĐẦU lô rồi add_part từng linh kiện và connect (hoặc auto_wire_part kèm id của từng linh kiện, KHÔNG để trống id). Chân viết dạng 'idLinhKiện:tênChân' (ví dụ 'esp1:GPIO4', 'dht1:DAT', 'relay1:IN'). Cả lô là một bước hoàn tác.";
     public override JsonElement ParameterSchema => AiToolSchemaHelper.ParseSchema("""
         {
           "type": "object",
@@ -155,8 +164,8 @@ public sealed class IotCircuitTool : ClientUiAgentToolBase
               "items": {
                 "type": "object",
                 "properties": {
-                  "op": { "type": "string", "enum": ["add_part", "move_part", "remove_part", "set_prop", "connect", "disconnect", "auto_layout"], "description": "Loại thao tác." },
-                  "id": { "type": "string", "description": "Id linh kiện. Với add_part: id muốn đặt (chữ thường, số, gạch dưới; ví dụ 'led1'); bỏ trống thì tự sinh." },
+                  "op": { "type": "string", "enum": ["clear_circuit", "add_part", "move_part", "remove_part", "set_prop", "connect", "disconnect", "auto_wire_part", "auto_layout"], "description": "Loại thao tác (dùng clear_circuit ở đầu lô khi người dùng yêu cầu xóa mạch cũ làm lại từ đầu)." },
+                  "id": { "type": "string", "description": "Id linh kiện. Với add_part: id muốn đặt (chữ thường, số, gạch dưới; ví dụ 'led1'); bỏ trống thì tự sinh. Với auto_wire_part: id linh kiện cần tự nối dây tới board." },
                   "type": { "type": "string", "description": "Mã loại linh kiện cho add_part (lấy từ iot_catalog), ví dụ 'esp32-devkit', 'led', 'resistor', 'button'." },
                   "x": { "type": "integer", "description": "Tọa độ x trên mạch (tùy chọn; bỏ trống để tự xếp chỗ trống)." },
                   "y": { "type": "integer", "description": "Tọa độ y trên mạch (tùy chọn)." },
@@ -171,6 +180,80 @@ public sealed class IotCircuitTool : ClientUiAgentToolBase
               }
             },
             "reason": { "type": "string", "description": "Mô tả ngắn tiếng Việt về mục đích của lô thao tác." }
+          },
+          "required": ["ops"]
+        }
+        """);
+}
+
+public sealed class IotModelTool : ClientUiAgentToolBase
+{
+    public override string Name => "iot_model";
+    public override string Description => "Điều khiển toàn quyền Xưởng mô hình 3D IoT theo MỘT LÔ thao tác (tối đa 60 thao tác; người dùng thấy Cú kéo thả vật 3D, gắn thiết bị và nối khe chấp hành trực tiếp trên khung 3D với hiệu ứng mượt). Hỗ trợ nạp mẫu, chỉnh tấm đế, thêm/sửa/dời/xoay/xoá/nhân bản/nhóm/dán vật 3D, gắn linh kiện mạch lên 3D (kể cả cắm que đo nước/đất hoặc treo siêu âm bằng insertInto), gom board/relay/nguồn vào hộp iot-hub, nối khe chấp hành 3D↔mạch (link_slot) và đổi khung nhìn/camera/mặt cắt/vận hành/đi trong nhà (set_view). Kiểm tra hợp lệ toàn bộ lô trước khi áp dụng; cả lô là một bước hoàn tác Ctrl+Z.";
+    public override JsonElement ParameterSchema => AiToolSchemaHelper.ParseSchema("""
+        {
+          "type": "object",
+          "properties": {
+            "ops": {
+              "type": "array",
+              "description": "Danh sách thao tác mô hình 3D thực hiện tuần tự (tối đa 60).",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "enum": ["set_base", "clear_model", "load_template", "add_item", "update_item", "move_item", "rotate_item", "remove_item", "duplicate_item", "group_items", "ungroup_items", "weld_items", "mount_part", "mount_all_parts", "gather_hub", "link_slot", "unlink_slot", "show_all", "set_view"],
+                    "description": "Loại thao tác trên mô hình 3D."
+                  },
+                  "id": { "type": "string", "description": "Id vật 3D (tự đặt cho add_item, hoặc id đích cho update/move/rotate/remove/link_slot/unlink_slot)." },
+                  "ids": { "type": "array", "description": "Danh sách id vật 3D cho remove_item, duplicate_item, group_items, ungroup_items, weld_items.", "items": { "type": "string" } },
+                  "type": { "type": "string", "description": "Mã loại vật dụng 3D cho add_item (lấy từ iot_catalog kind='model_items')." },
+                  "name": { "type": "string", "description": "Tên hiển thị tùy chỉnh cho vật 3D." },
+                  "templateId": { "type": "string", "description": "Mã mẫu mô hình 3D cho load_template (lấy từ iot_catalog kind='templates')." },
+                  "w": { "type": "number", "description": "Chiều rộng tấm đế (cm, 10–200) cho set_base/clear_model." },
+                  "d": { "type": "number", "description": "Chiều sâu tấm đế (cm, 10–200) cho set_base/clear_model." },
+                  "mat": { "type": "string", "description": "Mã vật liệu cho tấm đế hoặc vật 3D (lấy từ iot_catalog kind='materials')." },
+                  "color": { "type": "string", "description": "Màu hex '#rrggbb' cho vật 3D." },
+                  "p": { "type": "array", "description": "Toạ độ [x, y, z] đơn vị cm (tâm đáy vật; tâm bàn = [0,0,0], mặt đất y=0).", "items": { "type": "number" } },
+                  "dp": { "type": "array", "description": "Độ dịch chuyển [dx, dy, dz] đơn vị cm cho move_item/duplicate_item.", "items": { "type": "number" } },
+                  "r": { "type": "array", "description": "Góc xoay [rx, ry, rz] độ theo thứ tự YXZ. Cảm biến nhìn theo trục +Y riêng.", "items": { "type": "number" } },
+                  "yaw": { "type": "number", "description": "Góc xoay quanh trục đứng Y (độ), viết tắt cho r=[0,yaw,0]." },
+                  "deg": { "type": "number", "description": "Số độ xoay cộng thêm quanh trục đứng Y cho rotate_item." },
+                  "s": { "type": "array", "description": "Kích thước [rộng, cao, sâu] đơn vị cm.", "items": { "type": "number" } },
+                  "params": { "type": "string", "description": "Thông số vật dạng chuỗi JSON object, ví dụ '{\"dw\":8,\"open\":40,\"text\":\"GARA\"}'." },
+                  "links": { "type": "string", "description": "Khe nối chấp hành ban đầu dạng chuỗi JSON object, ví dụ '{\"drive\":\"servo1\"}'." },
+                  "group": { "type": "string", "description": "Tên/mã nhóm cho group_items hoặc add_item/update_item." },
+                  "hidden": { "type": "boolean", "description": "Ẩn/hiện vật 3D." },
+                  "locked": { "type": "boolean", "description": "Khoá/mở khoá vị trí vật 3D." },
+                  "drop": { "type": "boolean", "description": "Tự hạ vật xuống chạm mặt đỡ bên dưới (giống phím G)." },
+                  "stand": { "type": "boolean", "description": "Dựng đứng / đặt nằm vật cho rotate_item (giống phím T)." },
+                  "moveGroup": { "type": "boolean", "description": "Dời cả khối dán cùng group cho move_item." },
+                  "rotateGroup": { "type": "boolean", "description": "Xoay cả khối dán cùng group cho rotate_item." },
+                  "part": { "type": "string", "description": "Id linh kiện trong mạch cho mount_part hoặc link_slot." },
+                  "slot": { "type": "string", "description": "Tên khe chấp hành cho link_slot/unlink_slot (tra bằng iot_catalog kind='model_items')." },
+                  "insertInto": { "type": "string", "description": "Id bình nước/luống đất để cắm cảm biến nước/ẩm đất hoặc treo siêu âm phía trên miệng bình." },
+                  "scale": { "type": "number", "description": "Tỉ lệ hiển thị linh kiện trên 3D so với cỡ thật (10–100%)." },
+                  "auto": { "type": "boolean", "description": "Cho phép cảm biến tự đo từ vật thể và môi trường 3D." },
+                  "range": { "type": "number", "description": "Khoảng phát hiện (cm, 2–30) cho cảm biến ir-obstacle." },
+                  "gatherHub": { "type": "boolean", "description": "Gom board/relay/nguồn vào hộp iot-hub sau khi gắn toàn bộ linh kiện (mount_all_parts)." },
+                  "bench": { "type": "string", "enum": ["circuit", "model", "both"], "description": "Khung hiển thị cho set_view." },
+                  "operate": { "type": "boolean", "description": "Chế độ Vận hành (true) hoặc Lắp ghép (false) cho set_view." },
+                  "camera": { "type": "string", "enum": ["iso", "top", "front", "side", "focus"], "description": "Góc nhìn camera 3D cho set_view." },
+                  "zoom": { "type": "number", "description": "Hệ số khoảng cách camera (0.3–2.0; ví dụ 0.5 để zoom sát cận cảnh thiết bị)." },
+                  "focusIds": { "type": "array", "description": "Danh sách id vật để phóng camera tới khi camera='focus'.", "items": { "type": "string" } },
+                  "expand": { "type": "boolean", "description": "Phóng to khu test toàn màn hình (true) hoặc thu nhỏ (false) cho set_view." },
+                  "inspector": { "type": "boolean", "description": "Hiện/ẩn bảng thông số bên phải xưởng 3D cho set_view." },
+                  "liftRoof": { "type": "boolean", "description": "Nhấc mái nhà để nhìn vào bên trong." },
+                  "showWires": { "type": "boolean", "description": "Hiện/ẩn dây cáp 3D." },
+                  "cutAxis": { "type": "string", "enum": ["off", "x", "y", "z"], "description": "Bật/tắt mặt cắt mô hình 3D." },
+                  "cutAt": { "type": "number", "description": "Vị trí mặt cắt (cm)." },
+                  "cutFlip": { "type": "boolean", "description": "Đảo phía nhìn mặt cắt (chỉ x/z)." },
+                  "walk": { "type": "boolean", "description": "Bật/tắt chế độ đi bộ góc nhìn thứ nhất trong nhà." }
+                },
+                "required": ["op"]
+              }
+            },
+            "reason": { "type": "string", "description": "Mô tả ngắn tiếng Việt về mục đích của lô thao tác 3D." }
           },
           "required": ["ops"]
         }
@@ -213,13 +296,13 @@ public sealed class IotCodeTool : ClientUiAgentToolBase
 public sealed class IotSimTool : ClientUiAgentToolBase
 {
     public override string Name => "iot_sim";
-    public override string Description => "Điều khiển mô phỏng IoT Lab: run (biên dịch và chạy — chờ tới khi chạy hoặc lỗi, trả về lỗi biên dịch dạng file:dòng nếu có), stop, restart, status (xem đang biên dịch/chạy/lỗi), grade (chấm bài theo tiêu chí bài lab đang nạp, chỉ khi đang chạy), save (lưu lên máy chủ), load_lab (nạp bài lab mẫu — GHI ĐÈ toàn bộ mạch và code, hệ thống sẽ hỏi người dùng), undo, redo.";
+    public override string Description => "Điều khiển mô phỏng IoT Lab: run (biên dịch và chạy — chờ tới khi chạy hoặc lỗi, trả về lỗi biên dịch dạng file:dòng nếu có; nếu dự án có mô hình 3D sẽ tự mở khung 3D ở chế độ Vận hành), stop, restart, status (xem đang biên dịch/chạy/lỗi), grade (chấm bài theo tiêu chí bài lab 2D hoặc 3D đang nạp, chỉ khi đang chạy), save (lưu lên máy chủ), load_lab (nạp bài lab mẫu 2D hoặc 3D như 'model-parking', 'model-tank', 'model-house', 'model-home' — GHI ĐÈ toàn bộ mạch, mô hình 3D và code, hệ thống sẽ hỏi người dùng), undo, redo.";
     public override JsonElement ParameterSchema => AiToolSchemaHelper.ParseSchema("""
         {
           "type": "object",
           "properties": {
             "action": { "type": "string", "enum": ["run", "stop", "restart", "status", "grade", "save", "load_lab", "undo", "redo"], "description": "Hành động cần thực hiện." },
-            "labId": { "type": "string", "description": "Mã bài lab mẫu cho load_lab hoặc để chấm theo tiêu chí bài đó khi grade (ví dụ 'blink', 'btn-led', 'ultrasonic')." },
+            "labId": { "type": "string", "description": "Mã bài lab mẫu (2D hoặc 3D) cho load_lab hoặc để chấm theo tiêu chí bài đó khi grade (ví dụ 'blink', 'btn-led', 'model-parking', 'model-tank', 'model-house', 'model-home')." },
             "waitSeconds": { "type": "integer", "description": "Số giây tối đa chờ kết quả cho run/restart (mặc định 75, tối đa 100). Nếu hết thời gian mà vẫn đang biên dịch, gọi lại với action='status'." },
             "reason": { "type": "string", "description": "Mô tả ngắn tiếng Việt." }
           },
@@ -231,7 +314,7 @@ public sealed class IotSimTool : ClientUiAgentToolBase
 public sealed class IotInteractTool : ClientUiAgentToolBase
 {
     public override string Name => "iot_interact";
-    public override string Description => "Tác động lên linh kiện như người dùng khi mô phỏng ĐANG CHẠY, theo một lô hành động: nhấn nút, đặt giá trị cảm biến (khoảng cách, nhiệt độ, độ ẩm, biến trở...), bật/tắt cảm biến số, bấm phím keypad, bấm nút remote hồng ngoại, quẹt thẻ RFID, gửi serial, publish MQTT, chờ, đo điện áp. Kết quả trả về các dòng serial mới và mức chân GPIO sau khi tác động.";
+    public override string Description => "Tác động lên linh kiện mạch và thế giới mô hình 3D như người dùng thật theo một lô hành động: nhấn nút, đặt giá trị cảm biến, bật/tắt cảm biến số, bấm phím keypad, bấm nút remote hồng ngoại, quẹt thẻ RFID, gửi serial, publish MQTT, chờ, đo điện áp; cùng các hành động thế giới 3D: set_env (ánh sáng, mưa, nhiệt độ, độ ẩm), move_model_item (kéo xe/người/vật cản/lửa tới vị trí 3D mới có hoạt ảnh), toggle_model_item (châm/dập lửa, mở/khoá bình ga, bật/tắt cửa/đèn tay), reset_world (đưa thế giới 3D về ban đầu). Kết quả trả về các dòng serial mới, mức chân GPIO và trạng thái 3D live.";
     public override JsonElement ParameterSchema => AiToolSchemaHelper.ParseSchema("""
         {
           "type": "object",
@@ -242,8 +325,14 @@ public sealed class IotInteractTool : ClientUiAgentToolBase
               "items": {
                 "type": "object",
                 "properties": {
-                  "type": { "type": "string", "enum": ["press_button", "set_value", "toggle", "keypad", "ir_remote", "rfid_tap", "serial_write", "mqtt_publish", "wait", "measure"], "description": "Loại hành động." },
+                  "type": { "type": "string", "enum": ["press_button", "set_value", "toggle", "keypad", "ir_remote", "rfid_tap", "serial_write", "mqtt_publish", "wait", "measure", "set_env", "move_model_item", "toggle_model_item", "reset_world"], "description": "Loại hành động." },
                   "part": { "type": "string", "description": "Id linh kiện bị tác động (nút, cảm biến, keypad, thẻ RFID...)." },
+                  "item": { "type": "string", "description": "Id vật 3D cho move_model_item hoặc toggle_model_item (ví dụ xe, người, đám cháy, bình ga, cửa)." },
+                  "p": { "type": "array", "description": "Toạ độ [x, y, z] (cm) đích cho move_model_item.", "items": { "type": "number" } },
+                  "light": { "type": "number", "description": "Ánh sáng môi trường 3D (0–100%, 10=đêm, 80=ngày) cho set_env." },
+                  "rain": { "type": "number", "description": "Cường độ mưa môi trường 3D (0–100%) cho set_env." },
+                  "temp": { "type": "number", "description": "Nhiệt độ môi trường 3D (0–60 °C) cho set_env." },
+                  "hum": { "type": "number", "description": "Độ ẩm không khí môi trường 3D (0–100%) cho set_env." },
                   "prop": { "type": "string", "description": "Tên thuộc tính cho set_value/toggle, ví dụ 'distance', 'temp', 'hum', 'value', 'lux', 'on'." },
                   "value": { "type": "string", "description": "Giá trị cho set_value (số viết dạng chuỗi) hoặc mã hex NEC cho ir_remote." },
                   "key": { "type": "string", "description": "Phím cho keypad (0-9, A-D, *, #) hoặc nhãn nút remote cho ir_remote." },
