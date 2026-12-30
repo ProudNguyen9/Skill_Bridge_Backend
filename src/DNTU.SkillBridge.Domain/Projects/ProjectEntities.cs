@@ -22,6 +22,7 @@ public sealed class Project : AuditableEntity
     public Guid? IndustryId { get; private set; }
     public ProjectDifficulty Difficulty { get; private set; }
     public ProjectWorkType WorkType { get; private set; }
+    public ProjectKind Kind { get; private set; } = ProjectKind.SOFTWARE;
     public int DurationWeeks { get; private set; }
     public DateTimeOffset? ApplicationDeadline { get; private set; }
     public int ExpectedStudentCount { get; private set; }
@@ -76,7 +77,8 @@ public sealed class Project : AuditableEntity
         Guid? industryId,
         DateTimeOffset? applicationDeadline,
         long? allowanceAmount,
-        string? allowanceCurrency)
+        string? allowanceCurrency,
+        ProjectKind kind = ProjectKind.SOFTWARE)
     {
         CompanyId = companyId;
         Code = code.Trim().ToUpperInvariant();
@@ -85,6 +87,7 @@ public sealed class Project : AuditableEntity
         Slug = SlugBuilder.Create(Title);
         Difficulty = difficulty;
         WorkType = workType;
+        Kind = kind;
         DurationWeeks = durationWeeks;
         ExpectedStudentCount = expectedStudentCount;
         MinTeamSize = minTeamSize;
@@ -123,7 +126,8 @@ public sealed class Project : AuditableEntity
         int minTeamSize,
         int maxTeamSize,
         long? allowanceAmount,
-        string? allowanceCurrency)
+        string? allowanceCurrency,
+        ProjectKind? kind = null)
     {
         if (Status != ProjectStatus.DRAFT)
         {
@@ -140,6 +144,10 @@ public sealed class Project : AuditableEntity
         IndustryId = industryId;
         Difficulty = difficulty;
         WorkType = workType;
+        if (kind.HasValue)
+        {
+            Kind = kind.Value;
+        }
         DurationWeeks = durationWeeks;
         ApplicationDeadline = applicationDeadline;
         ExpectedStudentCount = expectedStudentCount;

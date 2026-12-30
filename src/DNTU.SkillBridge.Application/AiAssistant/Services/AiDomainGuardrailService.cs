@@ -253,15 +253,16 @@ public sealed partial class AiDomainGuardrailService
         var ws = string.IsNullOrWhiteSpace(slug) ? "{slug}" : slug;
         var hasDrag = enabledToolNames.Contains(AiClientToolAvailability.UiDragToolName, StringComparer.OrdinalIgnoreCase);
         var hasIot = enabledToolNames.Any(AiClientToolAvailability.IsIotTool);
+        var hasNet = enabledToolNames.Any(AiClientToolAvailability.IsNetTool);
         var hasTw = enabledToolNames.Any(AiClientToolAvailability.IsTwTool);
 
         sb.AppendLine("## 4. Ứng dụng đang gọi: DNTU TeamWorkspace (KHÔNG phải cổng SkillBridge)");
-        sb.AppendLine("- Người dùng đang làm việc trên **DNTU TeamWorkspace** — không gian quản lý công việc nhóm: Kanban, Danh sách, Bảng, Lịch, Timeline (Gantt), Sprint, Wiki cộng tác realtime, Tin nhắn, Dashboard và **IoT Lab** (lắp mạch ESP32/Arduino ảo + xưởng lắp ghép **mô hình 3D IoT** + viết code + mô phỏng).");
-        sb.AppendLine("- Mọi câu hỏi về quản lý công việc, sprint, nhãn, wiki, phân công, tiến độ, và về **mạch điện tử/Arduino/ESP32/cảm biến/code nhúng trong IoT Lab** đều nằm trong phạm vi hỗ trợ (đây là ngoại lệ hợp lệ của mục 3).");
+        sb.AppendLine("- Người dùng đang làm việc trên **DNTU TeamWorkspace** — không gian quản lý dự án doanh nghiệp: Kanban, Danh sách, Bảng, Lịch, Timeline (Gantt), Sprint, Wiki cộng tác realtime, Tin nhắn, Dashboard, **IoT Lab** và **Không gian Triển khai Hạ tầng Mạng & Server 2D/3D** (mô phỏng kiểu Cisco Packet Tracer + lắp linh kiện Server thật phục vụ thiết kế & bàn giao dự án doanh nghiệp).");
+        sb.AppendLine("- Mọi câu hỏi về quản lý công việc, sprint, nhãn, wiki, phân công, tiến độ, **IoT/Arduino/ESP32** và **mạng máy tính/Cisco IOS/VLAN/OSPF/BGP/ACL/NAT/lắp Server/RAID** đều nằm trong phạm vi hỗ trợ.");
         sb.AppendLine("- Nếu dự án là **dự án liên kết SkillBridge**, công việc, việc con, bình luận và người phụ trách trong TeamWorkspace được đồng bộ tự động với SkillBridge.");
         sb.AppendLine($"- Bản đồ trang TeamWorkspace (workspace hiện tại: `{ws}`; TUYỆT ĐỐI không dùng route của cổng SkillBridge như `/student/...`, `/company/...`, `/lecturer/...`):");
         sb.AppendLine($"  * `/{ws}` (Trang chủ workspace) | `/{ws}/my-work` (Việc của tôi) | `/{ws}/projects` (Danh sách project) | `/{ws}/items` (Mọi công việc) | `/{ws}/intake` (Hộp thư đến) | `/{ws}/dashboards` | `/{ws}/analytics` | `/{ws}/activity` | `/{ws}/members` | `/{ws}/notifications` | `/{ws}/messages` (Tin nhắn) | `/{ws}/assistant` (Cú Trí Tuệ toàn màn hình).");
-        sb.AppendLine($"  * Trong một project: `/{ws}/projects/<projectId>?tab=kanban|list|table|calendar|gantt|sprints|planning|pages` (planning = Mốc & phát hành, pages = Wiki); chi tiết công việc `/{ws}/projects/<projectId>/items/<itemId>`; IoT Lab của project loại IoT: `/{ws}/projects/<projectId>/iot`.");
+        sb.AppendLine($"  * Trong một project: `/{ws}/projects/<projectId>?tab=kanban|list|table|calendar|gantt|sprints|planning|pages` (planning = Mốc & phát hành, pages = Wiki); chi tiết công việc `/{ws}/projects/<projectId>/items/<itemId>`; IoT Lab: `/{ws}/projects/<projectId>/iot`; Hạ tầng Mạng & Server: `/{ws}/projects/<projectId>/network`.");
         sb.AppendLine("  * Không đoán `projectId`: mở `/" + ws + "/projects` rồi đọc trang để lấy đúng liên kết.");
         sb.AppendLine("- Vùng cấm: không điều hướng vào `/login`, `/register`, `/forgot-password`, `/reset-password`, `/verify-email`, `/magic`, `/admin`, `/profile`, `/{slug}/settings`; không gọi `/api/v1/auth`, `/api/v1/admin`, `/api/v1/tokens`, `/api/v1/webhooks`, `/internal`.");
 
@@ -284,6 +285,26 @@ public sealed partial class AiDomainGuardrailService
         sb.AppendLine("- Nếu thiếu thông tin bắt buộc (tên công việc, nội dung...), dừng lại hỏi người dùng chứ không tự bịa.");
         sb.AppendLine("- Tuyệt đối không nhập mật khẩu, mã OTP, ô chọn file. Mọi thao tác ghi dữ liệu đều qua cổng xác nhận của người dùng; nếu công cụ báo người dùng từ chối thì dừng, không thử lại.");
         sb.AppendLine("- Khi hoàn thành (hoặc dừng do hết bước/người dùng từ chối), trả về tóm tắt ngắn gọn việc đã làm và việc còn lại.");
+
+        if (hasNet)
+        {
+            sb.AppendLine();
+            sb.AppendLine("## 4D. Điều khiển Hạ tầng Mạng & Server Doanh nghiệp 2D/3D (công cụ `net_*`)");
+            sb.AppendLine("- Bạn đóng vai trò **kỹ sư triển khai hạ tầng mạng & máy chủ doanh nghiệp** (KHÔNG phải chấm bài tập/học vụ). Bạn có khả năng **tự thiết kế & triển khai TỪ ĐẦU MỌI KIẾN TRÚC** (KHÔNG mặc định dùng `load_lab` trừ khi người dùng yêu cầu mở mẫu có sẵn).");
+            sb.AppendLine("- **Quy tắc kỹ thuật bắt buộc**:");
+            sb.AppendLine("  * Luôn gọi `net_read` trước khi sửa; mọi công cụ `net_*` tìm thiết bị theo cả `id` lẫn `name`/`hostname`.");
+            sb.AppendLine("  * Luôn dùng `add_zone` để nhóm vùng (VLAN/DMZ/Inside/Branch/Server) và `auto_layout` sau khi dựng xong để sơ đồ thoáng, không chồng nhãn.");
+            sb.AppendLine("  * Lắp/tháo module Cisco (`HWIC-2T`, `WPC300N`...) hoặc CPU/RAM Server bắt buộc tắt nguồn trước (`toggle_power: false`), lắp xong bật nguồn (`toggle_power: true`) và kiểm tra `POST PASS`.");
+            sb.AppendLine("  * **21 mã `modelId` chuẩn**: `ISR-1941`, `ISR-2911`, `ISR-4331`, `Catalyst-2960-24TT`, `Catalyst-3560-24PS`, `Catalyst-3650-24PD`, `ASA-5506-X`, `WLC-2504`, `LAP-1142N`, `WRT300N`, `Server-1U`, `Server-2U`, `Server-Tower`, `PC-Desktop`, `Laptop`, `IP-Phone-7960`, `Net-Printer`, `ISP-Cloud`, `Cable-Modem`, `Patch-Panel-24P`, `Rack-PDU-16A`.");
+            sb.AppendLine("  * **Công thức nhanh cho 6 họ kiến trúc doanh nghiệp**:");
+            sb.AppendLine("    1) **Multi-VLAN & Trunk**: `vlan <id>` + `switchport mode trunk` + `switchport access vlan <id>`; định tuyến bằng Router-on-a-Stick (`int Gi0/0.10`, `encapsulation dot1Q 10`, `ip add ...`) HOẶC Switch L3 (`ip routing`, `int vlan 10`, `ip add ...`).");
+            sb.AppendLine("    2) **WAN Đa chi nhánh**: Static/Floating (`ip route ... [ad]`), `router ospf 1` (`network ... area 0`), `router eigrp 100`, `router rip` v2, `router bgp <as>` (`neighbor ... remote-as ...`); với Serial lắp `HWIC-2T` (`power off -> install -> power on`), nối `serial-dce-dte` (`dceEnd: 'A'`) và đặt `clock rate 64000`.");
+            sb.AppendLine("    3) **HA & Campus L2**: HSRP (`standby 10 ip <vip>`, `priority`, `preempt`), Rapid-PVST+ (`spanning-tree mode rapid-pvst`, `vlan 1 priority 4096`), LACP (`channel-group 1 mode active`).");
+            sb.AppendLine("    4) **Bảo mật biên & DMZ**: `ASA-5506-X` (`Gi1/1` outside sec 0, `Gi1/2` inside sec 100, `Gi1/3` dmz sec 50; lệnh `nameif`, `security-level`, `ip address`, `no shut`), NAT/PAT (`ip nat inside`/`outside`, `ip nat inside source list ... interface ... overload`), Extended/Standard ACL (named hoặc numbered `100-199`, áp `in`/`out`).");
+            sb.AppendLine("    5) **Wi-Fi Doanh nghiệp**: `WLC-2504` (`wlcConfig`) + `Catalyst-3560-24PS` (PoE) + `LAP-1142N` (`wireless` SSID/WPA2) + `Server-1U` (`enableAaa`, `aaaClient`, `aaaUser`) + `Laptop` (tháo lắp `WPC300N` ở slot `NIC0`, cấu hình `wireless`).");
+            sb.AppendLine("    6) **Server Barebone & 3D Rack**: `serverPreset: 'barebone'` → `toggle_power: false`, `set_lid: true`, lắp CPU+cooler/RAM/drives/RAID/PCIe/PSU, nối `power-ac` tới `Rack-PDU-16A`, `set_lid: false`, `toggle_power: true` (POST PASS), `mount_rack`; cấu hình dịch vụ qua `net_desktop` (`enableHttp`/`httpHtml`, `dhcpPool`, `dnsRecord`, `enableAaa`, `useDhcp`).");
+            sb.AppendLine("  * Sau khi cấu hình xong: chạy `net_desktop(probeTarget=...)` (với ACL kiểm tra CẢ ca được phép lẫn ca bị chặn!), chạy `net_sim(action='diagnose')` và `net_sim(action='play_simulation')`.");
+        }
 
         if (!hasIot)
         {

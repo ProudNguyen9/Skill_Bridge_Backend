@@ -290,6 +290,7 @@ public sealed class CompanyRepository(AppDbContext dbContext) : ICompanyReposito
                 project.AllowanceAmount,
                 project.AllowanceCurrency,
                 project.IllustrationUrlsJson,
+                Kind = project.Kind.ToString(),
                 CompanyName = project.Company.Name,
                 CompanySlug = project.Company.Slug,
                 CompanyLogoUrl = project.Company.LogoUrl
@@ -333,7 +334,8 @@ public sealed class CompanyRepository(AppDbContext dbContext) : ICompanyReposito
             0,
             null,
             p.CompanyLogoUrl,
-            Project.ParseIllustrationUrls(p.IllustrationUrlsJson)))
+            Project.ParseIllustrationUrls(p.IllustrationUrlsJson),
+            Kind: p.Kind))
             .ToList();
     }
 }

@@ -20,6 +20,7 @@ public sealed class ProjectConfiguration : IEntityTypeConfiguration<Project>
         builder.Property(entity => entity.TechnicalConstraints).HasMaxLength(4000);
         builder.Property(entity => entity.IllustrationUrlsJson).HasColumnName("illustration_urls");
         builder.Property(entity => entity.Status).HasConversion<string>().HasMaxLength(20).IsRequired();
+        builder.Property(entity => entity.Kind).HasConversion<string>().HasMaxLength(20).HasDefaultValue(ProjectKind.SOFTWARE).IsRequired();
         builder.Property(entity => entity.AllowanceCurrency).HasMaxLength(3);
         builder.Property(entity => entity.CompanyCommitmentSignerName).HasMaxLength(150);
         builder.Property(entity => entity.CompanyCommitmentSignerTitle).HasMaxLength(150);

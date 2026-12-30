@@ -655,11 +655,12 @@ public sealed class AiOrchestratorService(
         // Lượt chạy đã dùng iot_* hoặc tw_* thì giữ nguyên định nghĩa các công cụ đó dù người dùng vừa rời màn hình đó,
         // để lịch sử tool-call gửi lên nhà cung cấp LLM luôn khớp với danh sách công cụ.
         var iotAlreadyUsed = turns.Any(t => AiClientToolAvailability.IsIotTool(t.ToolName));
+        var netAlreadyUsed = turns.Any(t => AiClientToolAvailability.IsNetTool(t.ToolName));
         var twAlreadyUsed = turns.Any(t => AiClientToolAvailability.IsTwTool(t.ToolName));
         var authorizedTools = _tools
             .Where(t => t.IsAuthorized(currentUser)
                 && (!t.IsClientExecuted || allowAgentUi)
-                && AiClientToolAvailability.IsAvailable(t, clientApp, clientSurfaces, iotAlreadyUsed, twAlreadyUsed))
+                && AiClientToolAvailability.IsAvailable(t, clientApp, clientSurfaces, iotAlreadyUsed, twAlreadyUsed, netAlreadyUsed))
             .ToList();
         var toolDefinitions = authorizedTools.Select(t => new LlmToolDefinition(t.Name, t.Description, t.ParameterSchema)).ToList();
         var systemInstruction = guardrailService.BuildSystemInstruction(
@@ -2203,7 +2204,7 @@ public sealed class AiOrchestratorService(
         for (var i = turns.Count - 1; i >= 0; i--)
         {
             if (string.Equals(turns[i].Role, "tool", StringComparison.OrdinalIgnoreCase)
-                && AiClientToolAvailability.IsIotTool(turns[i].ToolName))
+                && (AiClientToolAvailability.IsIotTool(turns[i].ToolName) || AiClientToolAvailability.IsNetTool(turns[i].ToolName)))
             {
                 iotSeen++;
                 if (iotSeen == KeepFullIotToolTurns)
@@ -2224,7 +2225,7 @@ public sealed class AiOrchestratorService(
                 && turn.ToolName!.StartsWith("ui_", StringComparison.OrdinalIgnoreCase);
             var compressIot = isToolTurn
                 && i < iotCutoffIndex
-                && AiClientToolAvailability.IsIotTool(turn.ToolName);
+                && (AiClientToolAvailability.IsIotTool(turn.ToolName) || AiClientToolAvailability.IsNetTool(turn.ToolName));
             if (compressUi || compressIot)
             {
                 if (turn.Content.StartsWith("[Tóm tắt bước trước (", StringComparison.Ordinal))
