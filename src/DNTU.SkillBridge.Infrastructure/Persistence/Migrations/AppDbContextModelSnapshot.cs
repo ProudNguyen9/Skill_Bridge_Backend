@@ -3894,6 +3894,13 @@ namespace DNTU.SkillBridge.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("SOFTWARE");
+
                     b.Property<int>("MaxTeamSize")
                         .HasColumnType("int");
 

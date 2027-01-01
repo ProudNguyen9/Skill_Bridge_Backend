@@ -70,6 +70,7 @@ public sealed class ProjectRepository(AppDbContext dbContext, DNTU.SkillBridge.A
                 project.AllowanceCurrency,
                 project.CreatedAt,
                 project.IllustrationUrlsJson,
+                project.Kind,
                 CompanyLogoUrl = project.Company.LogoUrl
             })
             .ToListAsync(cancellationToken);
@@ -109,7 +110,8 @@ public sealed class ProjectRepository(AppDbContext dbContext, DNTU.SkillBridge.A
                     sup?.Status,
                     TwWorkspaceSlug: link?.TwWorkspaceSlug,
                     TwProjectId: link?.TwProjectId,
-                    TwLinkStatus: link?.Status);
+                    TwLinkStatus: link?.Status,
+                    Kind: project.Kind);
             })
             .ToList();
 
@@ -156,7 +158,8 @@ public sealed class ProjectRepository(AppDbContext dbContext, DNTU.SkillBridge.A
             request.IndustryId,
             request.ApplicationDeadline,
             request.AllowanceAmount,
-            request.AllowanceCurrency);
+            request.AllowanceCurrency,
+            request.Kind);
 
         await AssignUniqueSlugAsync(project.Slug, cancellationToken, project);
         await AssignUniqueCodeAsync(project.Code, cancellationToken, project);
@@ -234,7 +237,8 @@ public sealed class ProjectRepository(AppDbContext dbContext, DNTU.SkillBridge.A
             request.MinTeamSize,
             request.MaxTeamSize,
             request.AllowanceAmount,
-            request.AllowanceCurrency);
+            request.AllowanceCurrency,
+            request.Kind);
 
         if (!string.Equals(project.Slug, oldSlug, StringComparison.Ordinal))
         {
@@ -899,6 +903,7 @@ public sealed class ProjectRepository(AppDbContext dbContext, DNTU.SkillBridge.A
                     project.AllowanceAmount,
                     project.AllowanceCurrency,
                     project.IllustrationUrlsJson,
+                    project.Kind,
                     CompanyName = company.Name,
                     CompanySlug = company.Slug,
                     CompanyLogoUrl = company.LogoUrl
@@ -978,7 +983,8 @@ public sealed class ProjectRepository(AppDbContext dbContext, DNTU.SkillBridge.A
                     Project.ParseIllustrationUrls(row.IllustrationUrlsJson),
                     sup?.Name,
                     sup?.Title,
-                    sup?.Status);
+                    sup?.Status,
+                    row.Kind.ToString());
             })
             .ToList();
 
@@ -1095,7 +1101,8 @@ public sealed class ProjectRepository(AppDbContext dbContext, DNTU.SkillBridge.A
             sup?.Name,
             sup?.Title,
             sup?.Status,
-            companyOwnerUserId);
+            companyOwnerUserId,
+            project.Kind.ToString());
     }
 
     /// <summary>Skill requirements of one publicly visible project; null when the project is not publicly accessible.</summary>
@@ -1182,6 +1189,7 @@ public sealed class ProjectRepository(AppDbContext dbContext, DNTU.SkillBridge.A
                 project.AllowanceAmount,
                 project.AllowanceCurrency,
                 project.IllustrationUrlsJson,
+                project.Kind,
                 project.CreatedAt,
                 project.CompanyId,
                 CompanyName = project.Company.Name,
@@ -1271,7 +1279,8 @@ public sealed class ProjectRepository(AppDbContext dbContext, DNTU.SkillBridge.A
                     Project.ParseIllustrationUrls(row.IllustrationUrlsJson),
                     sup?.Name,
                     sup?.Title,
-                    sup?.Status);
+                    sup?.Status,
+                    row.Kind.ToString());
             })
             .ToList();
     }
@@ -1626,7 +1635,8 @@ public sealed class ProjectRepository(AppDbContext dbContext, DNTU.SkillBridge.A
             sup?.Status,
             link?.TwWorkspaceSlug,
             link?.TwProjectId,
-            link?.Status);
+            link?.Status,
+            project.Kind);
     }
 
     private sealed record ProjectSupervisorSummary(string Name, string? Title, string Status);

@@ -55,6 +55,8 @@ public sealed class CreateProjectRequest
     public List<ProjectDeliverableItem> Deliverables { get; init; } = [];
 
     public List<string>? IllustrationUrls { get; init; }
+
+    public ProjectKind Kind { get; init; } = ProjectKind.SOFTWARE;
 }
 
 public sealed class UpdateProjectRequest
@@ -107,6 +109,8 @@ public sealed class UpdateProjectRequest
     public List<ProjectDeliverableItem> Deliverables { get; init; } = [];
 
     public List<string>? IllustrationUrls { get; init; }
+
+    public ProjectKind? Kind { get; init; }
 }
 
 public sealed class ProjectSkillItem
@@ -151,7 +155,8 @@ public sealed record CompanyProjectListItemResponse(
     Guid? CompanyOwnerUserId = null,
     string? TwWorkspaceSlug = null,
     Guid? TwProjectId = null,
-    string? TwLinkStatus = null);
+    string? TwLinkStatus = null,
+    ProjectKind Kind = ProjectKind.SOFTWARE);
 
 public sealed record CompanyProjectDetailResponse(
     Guid Id,
@@ -190,7 +195,8 @@ public sealed record CompanyProjectDetailResponse(
     string? SupervisorStatus = null,
     string? TwWorkspaceSlug = null,
     Guid? TwProjectId = null,
-    string? TwLinkStatus = null);
+    string? TwLinkStatus = null,
+    ProjectKind Kind = ProjectKind.SOFTWARE);
 
 public sealed record ProjectSkillResponse(
     Guid SkillId,
@@ -353,7 +359,8 @@ public sealed record PublicProjectListItemResponse(
     IReadOnlyCollection<string>? IllustrationUrls = null,
     string? SupervisorName = null,
     string? SupervisorTitle = null,
-    string? SupervisorStatus = null);
+    string? SupervisorStatus = null,
+    string? Kind = null);
 
 /// <summary>Public project detail; never exposes internal workflow or private company data.</summary>
 public sealed record PublicProjectDetailResponse(
@@ -390,7 +397,8 @@ public sealed record PublicProjectDetailResponse(
     string? SupervisorName = null,
     string? SupervisorTitle = null,
     string? SupervisorStatus = null,
-    Guid? CompanyOwnerUserId = null);
+    Guid? CompanyOwnerUserId = null,
+    string? Kind = null);
 
 public sealed record PublicProjectSkillResponse(
     Guid SkillId,

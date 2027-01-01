@@ -342,6 +342,14 @@ builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiToo
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.IotCodeTool>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.IotSimTool>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.IotInteractTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.NetReadTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.NetCatalogTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.NetHardwareTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.NetTopologyTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.NetCliTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.NetDesktopTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.NetPhysical3dTool>();
+builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.NetSimTool>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.TwReadProjectContextTool>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.TwCommitPlanTool>();
 builder.Services.AddScoped<DNTU.SkillBridge.Application.AiAssistant.Tools.IAiTool, DNTU.SkillBridge.Application.AiAssistant.Tools.TwScheduleMeetingTool>();

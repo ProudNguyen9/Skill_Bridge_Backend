@@ -5,6 +5,13 @@ namespace DNTU.SkillBridge.Domain.Projects;
 /// wire values (e.g. PENDING_APPROVAL). Draft-only editing is Task 12; the
 /// submit/approve transitions arrive with Task 13.
 /// </summary>
+public enum ProjectKind
+{
+    SOFTWARE = 1,
+    IOT = 2,
+    NETWORK = 3
+}
+
 public enum ProjectStatus
 {
     DRAFT = 1,
